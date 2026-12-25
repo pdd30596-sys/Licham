@@ -1765,21 +1765,21 @@ jobs:
           }
           ERRORS = []
           PLACES = {
-              1: ("Mộc Châu", ["Moc Chau plum blossom", "Moc Chau landscape", "Moc Chau tea hill"]),
+              1: ("Mộc Châu", ["Moc Chau plum blossom", "Moc Chau", "Mộc Châu", "Moc Chau tea", "Son La landscape"]),
               2: ("Hà Nội", ["Turtle Tower Hoan Kiem", "Hoan Kiem Lake", "Hanoi West Lake"]),
               3: ("Huế", ["Ngo Mon Hue", "Imperial City Hue", "Hue citadel"]),
               4: ("TP Hồ Chí Minh", ["Ho Chi Minh City skyline", "Landmark 81", "Saigon river skyline"]),
               5: ("Ninh Bình", ["Tam Coc rice", "Tam Coc Ninh Binh", "Trang An Ninh Binh"]),
               6: ("Đà Nẵng", ["Golden Bridge Ba Na Hills", "Dragon Bridge Da Nang", "Da Nang beach"]),
               7: ("Hạ Long", ["Ha Long Bay panorama", "Ha Long Bay", "Halong Bay islands"]),
-              8: ("Hội An", ["Hoi An lanterns", "Hoi An ancient town", "Hoi An river"]),
+              8: ("Hội An", ["Hoi An lanterns", "Hoi An", "Hội An", "Hoi An Japanese bridge", "Hoi An street"]),
               9: ("Mù Cang Chải", ["Mu Cang Chai rice terraces", "Mu Cang Chai", "Mù Cang Chải"]),
               10: ("Hà Giang", ["Ha Giang buckwheat flowers", "Ha Giang landscape", "Ma Pi Leng"]),
               11: ("Đà Lạt", ["Da Lat wild sunflower", "Da Lat landscape", "Xuan Huong Lake Dalat"]),
               12: ("Phú Quốc", ["Phu Quoc beach", "Phu Quoc island", "Sao Beach Phu Quoc"]),
           }
           OK = re.compile(r"^(cc0|public domain|pd|cc by(-sa)? \d(\.\d)?)", re.I)
-          BAD = re.compile(r"map|logo|sign|stamp|portrait|food|museum|diagram|poster|1[89]\d\d", re.I)
+          BAD = re.compile(r"\b(map|logo|sign|stamp|portrait|food|museum|diagram|poster|18\d\d|19\d\d)\b", re.I)
 
           def get(url):
               err = ""
@@ -1817,7 +1817,7 @@ jobs:
           for month, (place, queries) in PLACES.items():
               chosen, seen = [], set()
 
-              def consider(p, strict):
+              def consider(p, strict, minw=1600, minr=1.2):
                   if len(chosen) >= 3 or p["title"] in seen or "imageinfo" not in p:
                       return False
                   i = p["imageinfo"][0]
@@ -1825,7 +1825,7 @@ jobs:
                   lic = clean(m.get("LicenseShortName", {}).get("value"))
                   if not OK.match(lic):
                       return False
-                  if strict and (i["width"] < 1600 or not 1.2 <= i["width"] / i["height"] <= 2.2 or BAD.search(p["title"][5:-4])):
+                  if strict and (i["width"] < minw or not minr <= i["width"] / i["height"] <= 2.4 or BAD.search(p["title"][5:-4])):
                       return False
                   data = get(i["thumburl"])
                   time.sleep(1)
@@ -1852,8 +1852,14 @@ jobs:
                   for p in pages:
                       consider(p, True)
 
+              # Vẫn thiếu thì nới điều kiện về cỡ và tỉ lệ ảnh (widget sẽ tự cắt).
+              for pages in results:
+                  for p in pages:
+                      consider(p, True, 1000, 0.9)
               if len(chosen) < 3:
-                  short.append("thang %d: %d anh" % (month, len(chosen)))
+                  print("thang", month, "ket qua tim:", [len(r) for r in results], file=sys.stderr)
+                  short_info = " (tim thay %s)" % [len(r) for r in results]
+                  short.append("thang %d: %d anh%s" % (month, len(chosen), short_info))
               for n, (title, author, lic, url, im) in enumerate(chosen, 1):
                   im.save("%s/bg_%02d_%d.jpg" % (res, month, n), quality=80, optimize=True)
                   credits.append("Tháng %d, ảnh %d (%s)\n%s\nTác giả: %s\nGiấy phép: %s\n%s\n" % (month, n, place, title[5:], author, lic, url))
