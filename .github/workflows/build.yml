@@ -26,8 +26,8 @@ jobs:
                   applicationId "vn.amlich.app"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "1.1"
+                  versionCode 3
+                  versionName "1.2"
               }
 
               signingConfigs {
@@ -486,7 +486,8 @@ jobs:
                   val sub: Int,
                   val accent: Int,
                   val event: Int,
-                  val fontScale: Float
+                  val fontScale: Float,
+                  val title: Int = 0xFF212121.toInt()
               )
 
               val DEFAULT = Style(0xFF212121.toInt(), 0xFF757575.toInt(), 0xFFE53935.toInt(), 0xFFEF6C00.toInt(), 1f)
@@ -524,10 +525,10 @@ jobs:
                   p.textAlign = Paint.Align.CENTER
 
                   if (title != null) {
-                      p.color = style.text
+                      p.color = style.title
                       p.typeface = Typeface.DEFAULT_BOLD
                       p.textSize = minOf(h * 0.065f, w * 0.058f) * fs
-                      canvas.drawText(title, w / 2f, titleHeight(h, true) * 0.72f, p)
+                      canvas.drawText(title, w / 2f, titleHeight(h, true) / 2f - (p.ascent() + p.descent()) / 2f, p)
                   }
 
                   p.typeface = Typeface.DEFAULT_BOLD
@@ -551,7 +552,12 @@ jobs:
                       if (isToday) {
                           p.style = Paint.Style.FILL
                           p.color = style.accent
-                          canvas.drawCircle(cx, cy, unit * 0.46f, p)
+                          if (title != null) {
+                              val hw = unit * 0.46f
+                              canvas.drawRoundRect(cx - hw, cy - hw, cx + hw, cy + hw, unit * 0.2f, unit * 0.2f, p)
+                          } else {
+                              canvas.drawCircle(cx, cy, unit * 0.46f, p)
+                          }
                       } else if (d == selected) {
                           p.style = Paint.Style.STROKE
                           p.strokeWidth = unit * 0.05f
@@ -651,7 +657,7 @@ jobs:
               val numberColor: Int = 0xFFE53935.toInt(),
               val textColor: Int = 0xFF212121.toInt(),
               val subColor: Int = 0xFF757575.toInt(),
-              val eventColor: Int = 0xFFEF6C00.toInt(),
+              val eventColor: Int = 0xFFBF4A00.toInt(),
               val bgColor: Int = 0xFFFFFFFF.toInt(),
               val bgAlpha: Int = 96,
               val showYear: Boolean = true,
@@ -968,10 +974,10 @@ jobs:
           import android.content.Intent
           import android.graphics.Bitmap
           import android.graphics.Canvas
+          import android.graphics.Color
           import android.graphics.Paint
           import android.graphics.RectF
-          import android.util.TypedValue
-          import android.view.View
+          import android.graphics.Typeface
           import android.widget.RemoteViews
           import java.util.Calendar
 
@@ -1032,48 +1038,85 @@ jobs:
                   return bmp
               }
 
+
+              fun isLight(c: Int): Boolean =
+                  0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c) > 160
+
+              /** Dải tiêu đề màu ở đầu widget, bo theo hai góc trên. */
+              private fun drawBand(canvas: Canvas, w: Float, h: Float, bandH: Float, r: Float, color: Int) {
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                  paint.color = color
+                  canvas.save()
+                  canvas.clipRect(0f, 0f, w, bandH)
+                  canvas.drawRoundRect(RectF(0f, 0f, w, h), r, r, paint)
+                  canvas.restore()
+              }
+
+              private class Line(val text: String, var size: Float, val color: Int, val bold: Boolean)
+
               fun buildDay(ctx: Context, wDp: Float, hDp: Float): RemoteViews {
                   val s = Prefs.load(ctx)
-                  val dens = ctx.resources.displayMetrics.density
                   val c = Calendar.getInstance()
                   val d = c.get(Calendar.DAY_OF_MONTH)
                   val m = c.get(Calendar.MONTH) + 1
                   val y = c.get(Calendar.YEAR)
                   val l = LunarCalendar.toLunar(d, m, y)
-                  val sc = (minOf(wDp, hDp) / 110f).coerceIn(0.5f, 1.7f)
+
+                  val bmp = bgBitmap(ctx, wDp, hDp, s)
+                  val canvas = Canvas(bmp)
+                  val w = bmp.width.toFloat()
+                  val h = bmp.height.toFloat()
+                  val px = w / wDp
+                  val dm = ctx.resources.displayMetrics
+                  val unit = px * (dm.scaledDensity / dm.density) * (minOf(wDp, hDp) / 110f).coerceIn(0.5f, 1.7f)
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                  paint.textAlign = Paint.Align.CENTER
+
+                  fun fit(text: String, size: Float, maxW: Float) {
+                      paint.textSize = size
+                      val tw = paint.measureText(text)
+                      if (tw > maxW) paint.textSize = size * maxW / tw
+                  }
+
+                  val header = LunarCalendar.dowName(d, m, y) + " · " + d + "/" + m
+                  var top = 0f
+                  if (hDp >= 60f) {
+                      val bandH = minOf(h * 0.26f, s.dateSp * unit * 2f)
+                      val solid = s.bgAlpha >= 50
+                      if (solid) drawBand(canvas, w, h, bandH, 22f * px, s.numberColor)
+                      paint.typeface = Typeface.DEFAULT_BOLD
+                      paint.color = if (!solid) s.subColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
+                      fit(header, minOf(s.dateSp * unit, bandH * 0.62f), w * 0.9f)
+                      canvas.drawText(header, w / 2f, bandH / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
+                      top = bandH
+                  }
+
+                  val lines = ArrayList<Line>()
+                  lines.add(Line(l.day.toString(), s.numberSp * unit, s.numberColor, true))
+                  if (hDp >= 70f) lines.add(Line(LunarCalendar.lunarMonthLabel(l) + " âm lịch", s.monthSp * unit, s.textColor, true))
+                  if (s.showYear && hDp >= 90f) {
+                      lines.add(Line("Năm " + LunarCalendar.yearName(l.year), maxOf(s.monthSp - 2, 7) * unit, s.subColor, false))
+                  }
+                  if (s.showEvent && hDp >= 100f) {
+                      val ev = LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
+                      lines.add(Line(ev, maxOf(s.monthSp - 3, 7) * unit, s.eventColor, true))
+                  }
+
+                  val avail = (h - top) * 0.9f
+                  val total = lines.sumOf { (it.size * 1.15f).toDouble() }.toFloat()
+                  if (total > avail) lines.forEach { it.size *= avail / total }
+                  var cursor = top + ((h - top) - minOf(total, avail)) / 2f
+                  for (line in lines) {
+                      paint.typeface = if (line.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                      paint.color = line.color
+                      fit(line.text, line.size, w * 0.9f)
+                      canvas.drawText(line.text, w / 2f, cursor + line.size * 0.95f, paint)
+                      cursor += line.size * 1.15f
+                  }
 
                   val rv = RemoteViews(ctx.packageName, R.layout.widget_day)
-                  rv.setImageViewBitmap(R.id.img_bg, bgBitmap(ctx, wDp, hDp, s))
-
-                  rv.setTextViewText(R.id.tv_dow, LunarCalendar.dowName(d, m, y) + ", " + d + "/" + m)
-                  rv.setTextViewText(R.id.tv_lunar_day, l.day.toString())
-                  rv.setTextViewText(R.id.tv_lunar_month, LunarCalendar.lunarMonthLabel(l) + " âm lịch")
-                  rv.setTextViewText(R.id.tv_year, "Năm " + LunarCalendar.yearName(l.year))
-                  rv.setTextViewText(
-                      R.id.tv_event,
-                      LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
-                  )
-
-                  rv.setTextViewTextSize(R.id.tv_dow, TypedValue.COMPLEX_UNIT_SP, s.dateSp * sc)
-                  rv.setTextViewTextSize(R.id.tv_lunar_day, TypedValue.COMPLEX_UNIT_SP, s.numberSp * sc)
-                  rv.setTextViewTextSize(R.id.tv_lunar_month, TypedValue.COMPLEX_UNIT_SP, s.monthSp * sc)
-                  rv.setTextViewTextSize(R.id.tv_year, TypedValue.COMPLEX_UNIT_SP, maxOf(s.monthSp - 2, 7) * sc)
-                  rv.setTextViewTextSize(R.id.tv_event, TypedValue.COMPLEX_UNIT_SP, maxOf(s.monthSp - 3, 7) * sc)
-
-                  rv.setTextColor(R.id.tv_dow, s.subColor)
-                  rv.setTextColor(R.id.tv_lunar_day, s.numberColor)
-                  rv.setTextColor(R.id.tv_lunar_month, s.textColor)
-                  rv.setTextColor(R.id.tv_year, s.textColor)
-                  rv.setTextColor(R.id.tv_event, s.eventColor)
-
-                  fun vis(show: Boolean) = if (show) View.VISIBLE else View.GONE
-                  rv.setViewVisibility(R.id.tv_dow, vis(hDp >= 60f))
-                  rv.setViewVisibility(R.id.tv_lunar_month, vis(hDp >= 70f))
-                  rv.setViewVisibility(R.id.tv_year, vis(s.showYear && hDp >= 90f))
-                  rv.setViewVisibility(R.id.tv_event, vis(s.showEvent && hDp >= 100f))
-
-                  val pad = (6 * dens * sc).toInt()
-                  rv.setViewPadding(R.id.ll_content, pad, pad, pad, pad)
+                  rv.setImageViewBitmap(R.id.img_bg, bmp)
+                  rv.setContentDescription(R.id.img_bg, header + ", âm lịch " + l.day + "/" + l.month)
                   rv.setOnClickPendingIntent(R.id.widget_root, openAppIntent(ctx))
                   return rv
               }
@@ -1089,9 +1132,15 @@ jobs:
                   val bmp = bgBitmap(ctx, wDp, hDp, s)
                   val canvas = Canvas(bmp)
                   val pad = minOf(bmp.width, bmp.height) * 0.03f
+                  val solid = s.bgAlpha >= 50
+                  if (solid) {
+                      val bandH = pad + MonthRenderer.titleHeight(bmp.height - 2 * pad, true)
+                      drawBand(canvas, bmp.width.toFloat(), bmp.height.toFloat(), bandH, 22f * (bmp.width / wDp), s.numberColor)
+                  }
+                  val titleColor = if (!solid) s.textColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
                   canvas.translate(pad, pad)
                   val title = "Tháng $m/$y  ·  ${l.day}/${l.month}" + (if (l.leap) " nhuận" else "") + " ÂL"
-                  val style = MonthRenderer.Style(s.textColor, s.subColor, s.numberColor, s.eventColor, s.calScale / 100f)
+                  val style = MonthRenderer.Style(s.textColor, s.subColor, s.numberColor, s.eventColor, s.calScale / 100f, titleColor)
                   MonthRenderer.draw(
                       canvas, bmp.width - 2 * pad, bmp.height - 2 * pad, y, m, y, m, d, 0, title, style
                   )
@@ -1192,72 +1241,6 @@ jobs:
                   android:layout_height="match_parent"
                   android:contentDescription="@null"
                   android:scaleType="fitXY" />
-
-              <LinearLayout
-                  android:id="@+id/ll_content"
-                  android:layout_width="match_parent"
-                  android:layout_height="match_parent"
-                  android:gravity="center"
-                  android:orientation="vertical"
-                  android:padding="6dp">
-
-                  <TextView
-                      android:id="@+id/tv_dow"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:ellipsize="end"
-                      android:includeFontPadding="false"
-                      android:maxLines="1"
-                      android:text="Thứ Sáu, 23/10"
-                      android:textColor="#757575"
-                      android:textSize="13sp" />
-
-                  <TextView
-                      android:id="@+id/tv_lunar_day"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:includeFontPadding="false"
-                      android:maxLines="1"
-                      android:text="14"
-                      android:textColor="#E53935"
-                      android:textSize="48sp"
-                      android:textStyle="bold" />
-
-                  <TextView
-                      android:id="@+id/tv_lunar_month"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:ellipsize="end"
-                      android:includeFontPadding="false"
-                      android:maxLines="1"
-                      android:text="Tháng 9 âm lịch"
-                      android:textColor="#212121"
-                      android:textSize="14sp"
-                      android:textStyle="bold" />
-
-                  <TextView
-                      android:id="@+id/tv_year"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:ellipsize="end"
-                      android:includeFontPadding="false"
-                      android:maxLines="1"
-                      android:text="Năm Bính Ngọ"
-                      android:textColor="#212121"
-                      android:textSize="12sp" />
-
-                  <TextView
-                      android:id="@+id/tv_event"
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:layout_marginTop="2dp"
-                      android:ellipsize="end"
-                      android:includeFontPadding="false"
-                      android:maxLines="1"
-                      android:text="Ngày Canh Dần"
-                      android:textColor="#EF6C00"
-                      android:textSize="11sp" />
-              </LinearLayout>
           </FrameLayout>
           AMLICH_EOF
           mkdir -p "app/src/main/res/layout"
