@@ -1753,7 +1753,17 @@ jobs:
 
           UA = {"User-Agent": "LichAmWallpapers/1.0 (https://github.com/pdd30596-sys/Licham)"}
           # Tên file trên Wikimedia Commons được chọn cố định; tháng nào thiếu thì tìm theo từ khóa.
-          PINNED = {}
+          PINNED = {
+              2: ['File:Hanoi, Vietnam, Hoan Kiem Lake.jpg', 'File:Hanoi, Vietnam, Tree branches at Hoan Kiem Lake.jpg', 'File:Hanoi, Vietnam, Sunset at Hoan Kiem Lake.jpg'],
+              3: ['File:Gate in Imperial City, Huế (III).jpg', 'File:Hue Vietnam Citadel-of-Huế-21.jpg', 'File:Vietnam, Hue, Imperial City of Hue, Enclosure.jpg'],
+              4: ['File:Saigon in-night, 2015.jpg', 'File:Saigon at Blue Hour.jpg', 'File:SaiGon my home town (15036485488).jpg'],
+              5: ['File:Rice plantation in Tam Coc - August 2023.jpg', 'File:Tam Coc (85925447).jpeg', 'File:TamCoc.jpg'],
+              6: ['File:Golden Bridge at Ba Na Hills 20250718.jpg', 'File:Dragon Bridge, Da Nang, 2026 04 30 Reunification Day anniversary.jpg', 'File:Golden Bridge above the clouds Ba Na Hills Da Nang Vietnam.jpg'],
+              7: ['File:Halong Bay in Vietnam.jpg', 'File:Halong Bay Island.jpg', 'File:View of sea from Titov Island, Ha Long Bay, Vietnam, 20240128 1337 3732.jpg'],
+              9: ['File:Tandem paragliding over golden rice terraces, Lim Mong, Mu Cang Chai.jpg', 'File:Rice terraces of Lim Mong valley seen from a paraglider, Mu Cang Chai.jpg', 'File:Tandem paragliding over rice terraces, Khau Pha Pass, Mu Cang Chai.jpg'],
+              11: ['File:Xuan Huong lake from Dalat Palace Hotel.jpg', 'File:Xuan Huong Lake 19.jpg', 'File:Ho Xuan Huong 03.jpg'],
+          }
+          ERRORS = []
           PLACES = {
               1: ("Mộc Châu", ["Moc Chau plum blossom", "Moc Chau landscape", "Moc Chau tea hill"]),
               2: ("Hà Nội", ["Turtle Tower Hoan Kiem", "Hoan Kiem Lake", "Hanoi West Lake"]),
@@ -1772,15 +1782,20 @@ jobs:
           BAD = re.compile(r"map|logo|sign|stamp|portrait|food|museum|diagram|poster|1[89]\d\d", re.I)
 
           def get(url):
-              for attempt in range(4):
+              err = ""
+              for attempt in range(6):
+                  time.sleep(2)
                   try:
                       with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
                           return r.read()
                   except Exception as e:
+                      err = str(e)
                       print("retry", e, url, file=sys.stderr)
-                      time.sleep(5 * (attempt + 1))
+                      wait = getattr(e, "headers", None) and e.headers.get("Retry-After")
+                      time.sleep(min(int(wait), 120) if wait and wait.isdigit() else 15 * (attempt + 1))
+              ERRORS.append(err)
               return None
-
+          
           def api(**kw):
               kw.update(action="query", format="json", prop="imageinfo",
                         iiprop="url|size|extmetadata", iiurlwidth=1280)
@@ -1825,8 +1840,8 @@ jobs:
                   chosen.append((p["title"], clean(m.get("Artist", {}).get("value")), lic, i["descriptionurl"], im))
                   return True
 
-              for t in PINNED.get(month, []):
-                  for p in api(titles=t):
+              if month in PINNED:
+                  for p in api(titles="|".join(PINNED[month])):
                       consider(p, False)
               # Lấy mỗi từ khóa một ảnh trước để ba ảnh khác nhau, rồi mới lấy bù.
               results = [api(generator="search", gsrnamespace=6, gsrlimit=30, gsrsearch=q + " filetype:bitmap")
@@ -1854,6 +1869,8 @@ jobs:
           sheet.save("xem_anh/bang_anh.jpg", quality=85)
           open("xem_anh/nguon_anh.txt", "w", encoding="utf-8").write("\n".join(credits))
           print("::notice title=ANH::" + "%0A".join(titles))
+          if ERRORS:
+              print("::warning title=LOI::%d lan tai that bai, vi du: %s" % (len(ERRORS), ERRORS[0]))
           if short:
               print("::warning title=THIEU::" + "%0A".join(short))
           if not credits:
