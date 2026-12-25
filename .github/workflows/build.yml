@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,8 +29,8 @@ jobs:
                   applicationId "vn.amlich.app"
                   minSdk 26
                   targetSdk 34
-                  versionCode 4
-                  versionName "1.3"
+                  versionCode 5
+                  versionName "1.4"
               }
 
               signingConfigs {
@@ -699,7 +702,9 @@ jobs:
                   val accent: Int,
                   val event: Int,
                   val fontScale: Float,
-                  val title: Int = 0xFF212121.toInt()
+                  val title: Int = 0xFF212121.toInt(),
+                  val todayFill: Int = 0xFFE53935.toInt(),
+                  val shadow: Boolean = false
               )
 
               val DEFAULT = Style(0xFF212121.toInt(), 0xFF757575.toInt(), 0xFFE53935.toInt(), 0xFFEF6C00.toInt(), 1f)
@@ -735,6 +740,7 @@ jobs:
 
                   val p = Paint(Paint.ANTI_ALIAS_FLAG)
                   p.textAlign = Paint.Align.CENTER
+                  if (style.shadow) p.setShadowLayer(unit * 0.08f, 0f, unit * 0.03f, 0xCC000000.toInt())
 
                   if (title != null) {
                       p.color = style.title
@@ -763,7 +769,7 @@ jobs:
 
                       if (isToday) {
                           p.style = Paint.Style.FILL
-                          p.color = style.accent
+                          p.color = style.todayFill
                           if (title != null) {
                               val hw = unit * 0.46f
                               canvas.drawRoundRect(cx - hw, cy - hw, cx + hw, cy + hw, unit * 0.2f, unit * 0.2f, p)
@@ -1022,7 +1028,9 @@ jobs:
               val bgColor: Int = 0xFFFFFFFF.toInt(),
               val bgAlpha: Int = 96,
               val showYear: Boolean = true,
-              val showEvent: Boolean = true
+              val showEvent: Boolean = true,
+                  val photoBg: Boolean = true,
+                  val photoDim: Int = 45
           )
 
           object Prefs {
@@ -1043,7 +1051,9 @@ jobs:
                       bgColor = p.getInt("bgColor", d.bgColor),
                       bgAlpha = p.getInt("bgAlpha", d.bgAlpha),
                       showYear = p.getBoolean("showYear", d.showYear),
-                      showEvent = p.getBoolean("showEvent", d.showEvent)
+                      showEvent = p.getBoolean("showEvent", d.showEvent),
+                          photoBg = p.getBoolean("photoBg", d.photoBg),
+                          photoDim = p.getInt("photoDim", d.photoDim)
                   )
               }
 
@@ -1061,6 +1071,8 @@ jobs:
                       .putInt("bgAlpha", s.bgAlpha)
                       .putBoolean("showYear", s.showYear)
                       .putBoolean("showEvent", s.showEvent)
+                          .putBoolean("photoBg", s.photoBg)
+                          .putInt("photoDim", s.photoDim)
                       .apply()
               }
 
@@ -1144,6 +1156,21 @@ jobs:
                   root.addView(heading("Hiển thị (widget ngày)", 18f))
                   addCheck(root, "Hiện năm can chi", s.showYear) { b -> update(s.copy(showYear = b)) }
                   addCheck(root, "Hiện ngày lễ / ngày can chi", s.showEvent) { b -> update(s.copy(showEvent = b)) }
+
+                  root.addView(heading("Ảnh nền theo tháng", 18f))
+                  addCheck(root, "Dùng ảnh phong cảnh làm nền", s.photoBg) { b -> update(s.copy(photoBg = b)) }
+                  addSeek(root, "Độ tối của ảnh", 20, 75, s.photoDim, " %") { v -> update(s.copy(photoDim = v)) }
+                  root.addView(note("Mỗi tháng có ba ảnh, đổi mỗi ngày theo thứ tự ngẫu nhiên. Khi bật ảnh, chữ trên widget dùng màu sáng."))
+                  val credits = Button(this)
+                  credits.text = "Nguồn ảnh"
+                  credits.setOnClickListener {
+                      AlertDialog.Builder(this)
+                          .setTitle("Nguồn ảnh")
+                          .setMessage(assets.open("nguon_anh.txt").bufferedReader().use { it.readText() })
+                          .setPositiveButton("Đóng", null)
+                          .show()
+                  }
+                  root.addView(credits)
 
                   root.addView(heading("Màu sắc", 18f))
                   addColor(root, "Số ngày âm / ngày Chủ nhật", { it.numberColor }) { st, c -> st.copy(numberColor = c) }
@@ -1336,9 +1363,11 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.RectF
           import android.graphics.Typeface
           import android.widget.RemoteViews
@@ -1381,7 +1410,22 @@ jobs:
                   mgr.updateAppWidget(id, buildMonth(ctx, w, h))
               }
 
-              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings): Bitmap {
+              /** Ảnh của hôm nay: ba ảnh mỗi tháng, thứ tự xáo ngẫu nhiên theo tháng, mỗi ngày đổi một ảnh. */
+              private fun photoToday(ctx: Context, s: Settings): Bitmap? {
+                  if (!s.photoBg) return null
+                  val c = Calendar.getInstance()
+                  val m = c.get(Calendar.MONTH) + 1
+                  val ids = (1..3).map {
+                      ctx.resources.getIdentifier("bg_%02d_%d".format(java.util.Locale.US, m, it), "drawable", ctx.packageName)
+                  }.filter { it != 0 }
+                  if (ids.isEmpty()) return null
+                  val order = ids.shuffled(java.util.Random((c.get(Calendar.YEAR) * 12 + m).toLong()))
+                  val opts = BitmapFactory.Options()
+                  opts.inScaled = false
+                  return BitmapFactory.decodeResource(ctx.resources, order[(c.get(Calendar.DAY_OF_MONTH) - 1) % order.size], opts)
+              }
+
+              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings, photo: Bitmap?, extraDim: Int = 0): Bitmap {
                   val dens = ctx.resources.displayMetrics.density
                   var wp = (wDp * dens).toInt().coerceAtLeast(40)
                   var hp = (hDp * dens).toInt().coerceAtLeast(40)
@@ -1397,7 +1441,21 @@ jobs:
                   val a = (s.bgAlpha.coerceIn(0, 100) * 255 / 100)
                   paint.color = (s.bgColor and 0x00FFFFFF) or (a shl 24)
                   val r = 22f * (wp / wDp)
-                  c.drawRoundRect(RectF(0f, 0f, wp.toFloat(), hp.toFloat()), r, r, paint)
+                  if (photo == null) {
+                      c.drawRoundRect(RectF(0f, 0f, wp.toFloat(), hp.toFloat()), r, r, paint)
+                  } else {
+                      val path = Path()
+                      path.addRoundRect(RectF(0f, 0f, wp.toFloat(), hp.toFloat()), r, r, Path.Direction.CW)
+                      c.save()
+                      c.clipPath(path)
+                      val scale = maxOf(wp.toFloat() / photo.width, hp.toFloat() / photo.height)
+                      val dw = photo.width * scale
+                      val dh = photo.height * scale
+                      val dst = RectF((wp - dw) / 2f, (hp - dh) / 2f, (wp + dw) / 2f, (hp + dh) / 2f)
+                      c.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                      c.drawColor(((s.photoDim + extraDim).coerceIn(0, 90) * 255 / 100) shl 24)
+                      c.restore()
+                  }
                   return bmp
               }
 
@@ -1425,7 +1483,9 @@ jobs:
                   val y = c.get(Calendar.YEAR)
                   val l = LunarCalendar.toLunar(d, m, y)
 
-                  val bmp = bgBitmap(ctx, wDp, hDp, s)
+                  val photo = photoToday(ctx, s)
+                  val onPhoto = photo != null
+                  val bmp = bgBitmap(ctx, wDp, hDp, s, photo)
                   val canvas = Canvas(bmp)
                   val w = bmp.width.toFloat()
                   val h = bmp.height.toFloat()
@@ -1434,6 +1494,7 @@ jobs:
                   val unit = px * (dm.scaledDensity / dm.density) * (minOf(wDp, hDp) / 110f).coerceIn(0.5f, 1.7f)
                   val paint = Paint(Paint.ANTI_ALIAS_FLAG)
                   paint.textAlign = Paint.Align.CENTER
+                  if (onPhoto) paint.setShadowLayer(3f * px, 0f, px, 0xCC000000.toInt())
 
                   fun fit(text: String, size: Float, maxW: Float) {
                       paint.textSize = size
@@ -1445,7 +1506,7 @@ jobs:
                   var top = 0f
                   if (hDp >= 60f) {
                       val bandH = minOf(h * 0.26f, s.dateSp * unit * 2f)
-                      val solid = s.bgAlpha >= 50
+                      val solid = onPhoto || s.bgAlpha >= 50
                       if (solid) drawBand(canvas, w, h, bandH, 22f * px, s.numberColor)
                       paint.typeface = Typeface.DEFAULT_BOLD
                       paint.color = if (!solid) s.subColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
@@ -1455,14 +1516,14 @@ jobs:
                   }
 
                   val lines = ArrayList<Line>()
-                  lines.add(Line(l.day.toString(), s.numberSp * unit, s.numberColor, true))
-                  if (hDp >= 70f) lines.add(Line(LunarCalendar.lunarMonthLabel(l) + " âm lịch", s.monthSp * unit, s.textColor, true))
+                  lines.add(Line(l.day.toString(), s.numberSp * unit, if (onPhoto) Color.WHITE else s.numberColor, true))
+                  if (hDp >= 70f) lines.add(Line(LunarCalendar.lunarMonthLabel(l) + " âm lịch", s.monthSp * unit, if (onPhoto) Color.WHITE else s.textColor, true))
                   if (s.showYear && hDp >= 90f) {
-                      lines.add(Line("Năm " + LunarCalendar.yearName(l.year), maxOf(s.monthSp - 2, 7) * unit, s.subColor, false))
+                      lines.add(Line("Năm " + LunarCalendar.yearName(l.year), maxOf(s.monthSp - 2, 7) * unit, if (onPhoto) 0xFFEEEEEE.toInt() else s.subColor, false))
                   }
                   if (s.showEvent && hDp >= 100f) {
                       val ev = LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
-                      lines.add(Line(ev, maxOf(s.monthSp - 3, 7) * unit, s.eventColor, true))
+                      lines.add(Line(ev, maxOf(s.monthSp - 3, 7) * unit, if (onPhoto) 0xFFFFD54F.toInt() else s.eventColor, true))
                   }
 
                   val avail = (h - top) * 0.9f
@@ -1492,10 +1553,12 @@ jobs:
                   val y = c.get(Calendar.YEAR)
                   val l = LunarCalendar.toLunar(d, m, y)
 
-                  val bmp = bgBitmap(ctx, wDp, hDp, s)
+                  val photo = photoToday(ctx, s)
+                  val onPhoto = photo != null
+                  val bmp = bgBitmap(ctx, wDp, hDp, s, photo, 10)
                   val canvas = Canvas(bmp)
                   val pad = minOf(bmp.width, bmp.height) * 0.03f
-                  val solid = s.bgAlpha >= 50
+                  val solid = onPhoto || s.bgAlpha >= 50
                   if (solid) {
                       val bandH = pad + MonthRenderer.titleHeight(bmp.height - 2 * pad, true)
                       drawBand(canvas, bmp.width.toFloat(), bmp.height.toFloat(), bandH, 22f * (bmp.width / wDp), s.numberColor)
@@ -1503,7 +1566,14 @@ jobs:
                   val titleColor = if (!solid) s.textColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
                   canvas.translate(pad, pad)
                   val title = "Tháng $m/$y  ·  ${l.day}/${l.month}" + (if (l.leap) " nhuận" else "") + " ÂL"
-                  val style = MonthRenderer.Style(s.textColor, s.subColor, s.numberColor, s.eventColor, s.calScale / 100f, titleColor)
+                  val style = if (onPhoto) {
+                      MonthRenderer.Style(
+                          Color.WHITE, 0xFFE0E0E0.toInt(), 0xFFFF8A80.toInt(), 0xFFFFD54F.toInt(),
+                          s.calScale / 100f, titleColor, s.numberColor, true
+                      )
+                  } else {
+                      MonthRenderer.Style(s.textColor, s.subColor, s.numberColor, s.eventColor, s.calScale / 100f, titleColor, s.numberColor)
+                  }
                   MonthRenderer.draw(
                       canvas, bmp.width - 2 * pad, bmp.height - 2 * pad, y, m, y, m, d, 0, title, style
                   )
@@ -1575,19 +1645,35 @@ jobs:
           }
           AMLICH_EOF
           mkdir -p "app/src/main/res/drawable"
+          mkdir -p "app/src/main/res/drawable"
           cat > "app/src/main/res/drawable/ic_launcher.xml" <<'AMLICH_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_bg" />
+              <foreground android:drawable="@drawable/ic_fg" />
+          </adaptive-icon>
+          AMLICH_EOF
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/ic_bg.xml" <<'AMLICH_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="#C62828" />
+          </shape>
+          AMLICH_EOF
+          mkdir -p "app/src/main/res/drawable"
+          cat > "app/src/main/res/drawable/ic_fg.xml" <<'AMLICH_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp"
               android:height="108dp"
               android:viewportWidth="108"
               android:viewportHeight="108">
-              <path
-                  android:fillColor="#E53935"
-                  android:pathData="M18,0 L90,0 A18,18 0 0 1 108,18 L108,90 A18,18 0 0 1 90,108 L18,108 A18,18 0 0 1 0,90 L0,18 A18,18 0 0 1 18,0 Z" />
-              <path
-                  android:fillColor="#FFF8E1"
-                  android:pathData="M60,22 A32,32 0 1 0 60,86 A25,25 0 1 1 60,22 Z" />
+              <path android:fillColor="#FFF8E1" android:pathData="M39,35 H69 A7,7 0 0 1 76,42 V70 A7,7 0 0 1 69,77 H39 A7,7 0 0 1 32,70 V42 A7,7 0 0 1 39,35 Z" />
+              <path android:fillColor="#FFCA28" android:pathData="M39,35 H69 A7,7 0 0 1 76,42 V47 H32 V42 A7,7 0 0 1 39,35 Z" />
+              <path android:fillColor="#FFF8E1" android:pathData="M40,32.5 a2.5,2.5 0 0 1 5,0 V38.5 a2.5,2.5 0 0 1 -5,0 Z" />
+              <path android:fillColor="#FFF8E1" android:pathData="M63,32.5 a2.5,2.5 0 0 1 5,0 V38.5 a2.5,2.5 0 0 1 -5,0 Z" />
+              <path android:fillColor="#C62828" android:pathData="M55,51 A11.5,11.5 0 1 0 64,69.5 A9.5,9.5 0 0 1 55,51 Z" />
+              <path android:fillColor="#F9A825" android:pathData="M62,53 L63.4,56.6 L67,58 L63.4,59.4 L62,63 L60.6,59.4 L57,58 L60.6,56.6 Z" />
           </vector>
           AMLICH_EOF
           mkdir -p "app/src/main/res/layout"
@@ -1660,6 +1746,118 @@ jobs:
               android:targetCellHeight="3"
               android:updatePeriodMillis="1800000"
               android:widgetCategory="home_screen" />
+          AMLICH_EOF
+          cat > "fetch.py" <<'AMLICH_EOF'
+          import io, json, os, re, sys, time, urllib.parse, urllib.request
+          from PIL import Image, ImageDraw
+
+          UA = {"User-Agent": "LichAmWallpapers/1.0 (https://github.com/pdd30596-sys/Licham)"}
+          # Tên file trên Wikimedia Commons được chọn cố định; tháng nào thiếu thì tìm theo từ khóa.
+          PINNED = {}
+          PLACES = {
+              1: ("Mộc Châu", ["Moc Chau plum blossom", "Moc Chau landscape", "Moc Chau tea hill"]),
+              2: ("Hà Nội", ["Turtle Tower Hoan Kiem", "Hoan Kiem Lake", "Hanoi West Lake"]),
+              3: ("Huế", ["Ngo Mon Hue", "Imperial City Hue", "Hue citadel"]),
+              4: ("TP Hồ Chí Minh", ["Ho Chi Minh City skyline", "Landmark 81", "Saigon river skyline"]),
+              5: ("Ninh Bình", ["Tam Coc rice", "Tam Coc Ninh Binh", "Trang An Ninh Binh"]),
+              6: ("Đà Nẵng", ["Golden Bridge Ba Na Hills", "Dragon Bridge Da Nang", "Da Nang beach"]),
+              7: ("Hạ Long", ["Ha Long Bay panorama", "Ha Long Bay", "Halong Bay islands"]),
+              8: ("Hội An", ["Hoi An lanterns", "Hoi An ancient town", "Hoi An river"]),
+              9: ("Mù Cang Chải", ["Mu Cang Chai rice terraces", "Mu Cang Chai", "Mù Cang Chải"]),
+              10: ("Hà Giang", ["Ha Giang buckwheat flowers", "Ha Giang landscape", "Ma Pi Leng"]),
+              11: ("Đà Lạt", ["Da Lat wild sunflower", "Da Lat landscape", "Xuan Huong Lake Dalat"]),
+              12: ("Phú Quốc", ["Phu Quoc beach", "Phu Quoc island", "Sao Beach Phu Quoc"]),
+          }
+          OK = re.compile(r"^(cc0|public domain|pd|cc by(-sa)? \d(\.\d)?)", re.I)
+          BAD = re.compile(r"map|logo|sign|stamp|portrait|food|museum|diagram|poster|1[89]\d\d", re.I)
+
+          def get(url):
+              for attempt in range(4):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                          return r.read()
+                  except Exception as e:
+                      print("retry", e, url, file=sys.stderr)
+                      time.sleep(5 * (attempt + 1))
+              return None
+
+          def api(**kw):
+              kw.update(action="query", format="json", prop="imageinfo",
+                        iiprop="url|size|extmetadata", iiurlwidth=1280)
+              raw = get("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(kw))
+              pages = json.loads(raw).get("query", {}).get("pages", {}).values() if raw else []
+              return sorted(pages, key=lambda p: p.get("index", 0))
+
+          def clean(v):
+              return re.sub(r"<[^>]+>", "", v or "").strip()[:80]
+
+          res = "app/src/main/res/drawable-nodpi"
+          os.makedirs(res, exist_ok=True)
+          os.makedirs("app/src/main/assets", exist_ok=True)
+          os.makedirs("xem_anh", exist_ok=True)
+          credits, titles, short = [], [], []
+          sheet = Image.new("RGB", (960, 12 * 224), "white")
+          draw = ImageDraw.Draw(sheet)
+
+          for month, (place, queries) in PLACES.items():
+              chosen, seen = [], set()
+
+              def consider(p, strict):
+                  if len(chosen) >= 3 or p["title"] in seen or "imageinfo" not in p:
+                      return False
+                  i = p["imageinfo"][0]
+                  m = i.get("extmetadata", {})
+                  lic = clean(m.get("LicenseShortName", {}).get("value"))
+                  if not OK.match(lic):
+                      return False
+                  if strict and (i["width"] < 1600 or not 1.2 <= i["width"] / i["height"] <= 2.2 or BAD.search(p["title"][5:-4])):
+                      return False
+                  data = get(i["thumburl"])
+                  time.sleep(1)
+                  if not data:
+                      return False
+                  try:
+                      im = Image.open(io.BytesIO(data)).convert("RGB")
+                  except Exception:
+                      return False
+                  im.thumbnail((960, 960))
+                  seen.add(p["title"])
+                  chosen.append((p["title"], clean(m.get("Artist", {}).get("value")), lic, i["descriptionurl"], im))
+                  return True
+
+              for t in PINNED.get(month, []):
+                  for p in api(titles=t):
+                      consider(p, False)
+              # Lấy mỗi từ khóa một ảnh trước để ba ảnh khác nhau, rồi mới lấy bù.
+              results = [api(generator="search", gsrnamespace=6, gsrlimit=30, gsrsearch=q + " filetype:bitmap")
+                         for q in queries] if len(chosen) < 3 else []
+              for pages in results:
+                  any(consider(p, True) for p in pages)
+              for pages in results:
+                  for p in pages:
+                      consider(p, True)
+
+              if len(chosen) < 3:
+                  short.append("thang %d: %d anh" % (month, len(chosen)))
+              for n, (title, author, lic, url, im) in enumerate(chosen, 1):
+                  im.save("%s/bg_%02d_%d.jpg" % (res, month, n), quality=80, optimize=True)
+                  credits.append("Tháng %d, ảnh %d (%s)\n%s\nTác giả: %s\nGiấy phép: %s\n%s\n" % (month, n, place, title[5:], author, lic, url))
+                  titles.append("%d.%d %s" % (month, n, title))
+                  tile = im.copy()
+                  tile.thumbnail((316, 196))
+                  x, y = (n - 1) * 320, (month - 1) * 224
+                  sheet.paste(tile, (x, y + 22))
+                  draw.text((x + 6, y + 6), "Thang %d - anh %d" % (month, n), fill="black")
+
+          open("app/src/main/assets/nguon_anh.txt", "w", encoding="utf-8").write(
+              "Ảnh từ Wikimedia Commons, đã được thu nhỏ; widget cắt vừa khung và làm tối ảnh.\n\n" + "\n".join(credits))
+          sheet.save("xem_anh/bang_anh.jpg", quality=85)
+          open("xem_anh/nguon_anh.txt", "w", encoding="utf-8").write("\n".join(credits))
+          print("::notice title=ANH::" + "%0A".join(titles))
+          if short:
+              print("::warning title=THIEU::" + "%0A".join(short))
+          if not credits:
+              sys.exit("Khong tai duoc anh nao")
           AMLICH_EOF
           cat > "build.gradle" <<'AMLICH_EOF'
           plugins {
@@ -1739,6 +1937,15 @@ jobs:
           rootProject.name = "AmLich"
           include ':app'
           AMLICH_EOF
+      - name: Tai anh nen
+        working-directory: /home/runner/amlich
+        run: |
+          pip install --quiet pillow
+          python3 fetch.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LichAm-anh-nen
+          path: /home/runner/amlich/xem_anh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
