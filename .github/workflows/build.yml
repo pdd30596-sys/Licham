@@ -29,8 +29,8 @@ jobs:
                   applicationId "vn.amlich.app"
                   minSdk 26
                   targetSdk 34
-                  versionCode 5
-                  versionName "1.4"
+                  versionCode 6
+                  versionName "1.5"
               }
 
               signingConfigs {
@@ -372,15 +372,20 @@ jobs:
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
+          import android.widget.Button
           import android.widget.LinearLayout
           import android.widget.NumberPicker
           import android.widget.PopupMenu
+          import android.widget.RadioButton
+          import android.widget.RadioGroup
+          import android.widget.SeekBar
           import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
           import java.util.Calendar
 
           class MainActivity : Activity() {
+              private val PICK_PHOTO = 7
               private lateinit var colors: Ui.Palette
               private lateinit var monthView: MonthView
               private lateinit var titleView: TextView
@@ -393,6 +398,9 @@ jobs:
               private var month = 1
               private var shownToday = 0
               private var appliedMode = 0
+              private lateinit var root: LinearLayout
+              private lateinit var hero: LinearLayout
+              private var photoMode = 0
 
               private val ticker = object : BroadcastReceiver() {
                   override fun onReceive(context: Context, intent: Intent) = checkNewDay()
@@ -405,7 +413,8 @@ jobs:
                   appliedMode = Ui.mode(this)
                   super.onCreate(savedInstanceState)
 
-                  val root = LinearLayout(this)
+                  photoMode = Photos.appMode(this)
+                  root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
                   root.setBackgroundColor(colors.bg)
                   root.fitsSystemWindows = true
@@ -431,6 +440,7 @@ jobs:
                   val gear = tool("⚙", "Cài đặt") {}
                   gear.setOnClickListener { showMenu(gear) }
                   bar.addView(gear)
+                  if (photoMode == 2) bar.background = Ui.rounded(panel(colors.bg), 0f)
                   root.addView(bar)
 
                   val body = LinearLayout(this)
@@ -440,9 +450,10 @@ jobs:
                   scroll.addView(body)
                   root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-                  val hero = LinearLayout(this)
-                  hero.gravity = Gravity.CENTER_VERTICAL
-                  hero.background = Ui.rounded(colors.hero, dp(14).toFloat())
+                  hero = LinearLayout(this)
+                  hero.gravity = if (photoMode == 1) Gravity.BOTTOM else Gravity.CENTER_VERTICAL
+                  if (photoMode == 1) hero.minimumHeight = dp(210)
+                  hero.background = Ui.rounded(panel(colors.hero), dp(14).toFloat())
                   hero.setPadding(dp(14), dp(12), dp(14), dp(12))
                   val left = LinearLayout(this)
                   left.orientation = LinearLayout.VERTICAL
@@ -461,6 +472,7 @@ jobs:
                   monthView = MonthView(this, colors)
                   monthView.onSelect = { day -> showDetail(day) }
                   monthView.onSwipe = { delta -> shift(delta) }
+                  if (photoMode == 2) monthView.background = Ui.rounded(panel(colors.card), dp(14).toFloat())
                   body.addView(monthView, spaced(8))
 
                   hours = text(14f, colors.text, false)
@@ -534,6 +546,7 @@ jobs:
                   monthView.requestLayout()
                   monthView.invalidate()
                   showDetail(day)
+                  showPhoto()
               }
 
               private fun showDetail(day: Int) {
@@ -551,6 +564,99 @@ jobs:
                   sb.append("\nTiết ").append(LunarCalendar.solarTerm(day, month, year))
                   info.text = sb.toString()
                   hours.text = LunarCalendar.goodHours(day, month, year)
+              }
+
+              /** Ở chế độ toàn màn hình, các khung để hơi trong để thấy ảnh phía sau. */
+              private fun panel(color: Int): Int =
+                  if (photoMode == 2) (color and 0x00FFFFFF) or (0xDD shl 24) else color
+
+              private fun showPhoto() {
+                  if (photoMode == 0) return
+                  val photo = Photos.forApp(this, year, month) ?: return
+                  val dim = Photos.appDim(this)
+                  if (photoMode == 2) {
+                      root.background = PhotoDrawable(photo, dim, 0f)
+                  } else {
+                      hero.background = PhotoDrawable(photo, dim, dp(14).toFloat())
+                      for (tv in listOf(bigDay, bigMonth, info)) {
+                          tv.setTextColor(0xFFFFFFFF.toInt())
+                          tv.setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), 0xCC000000.toInt())
+                      }
+                  }
+              }
+
+              private fun pickPhotoSettings() {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding(dp(20), dp(8), dp(20), 0)
+                  val group = RadioGroup(this)
+                  listOf("Không dùng ảnh", "Ảnh ở thẻ ngày", "Ảnh toàn màn hình").forEachIndexed { i, label ->
+                      val rb = RadioButton(this)
+                      rb.id = i + 1
+                      rb.text = label
+                      group.addView(rb)
+                  }
+                  group.check(photoMode + 1)
+                  box.addView(group)
+                  val label = text(14f, colors.text, false)
+                  label.text = "Độ tối của ảnh"
+                  label.setPadding(0, dp(10), 0, 0)
+                  box.addView(label)
+                  val seek = SeekBar(this)
+                  seek.max = 70
+                  seek.progress = Photos.appDim(this)
+                  box.addView(seek)
+
+                  fun save() {
+                      Photos.saveApp(this, group.checkedRadioButtonId - 1, seek.progress)
+                  }
+
+                  val own = Button(this)
+                  own.text = "Chọn ảnh của tôi"
+                  box.addView(own)
+                  val monthly = Button(this)
+                  monthly.text = "Dùng ảnh theo tháng"
+                  box.addView(monthly)
+                  val scroll = ScrollView(this)
+                  scroll.addView(box)
+                  val dialog = AlertDialog.Builder(this)
+                      .setTitle("Ảnh nền màn hình chính")
+                      .setView(scroll)
+                      .setPositiveButton("Áp dụng") { _, _ ->
+                          save()
+                          recreate()
+                      }
+                      .setNegativeButton("Hủy", null)
+                      .create()
+                  own.setOnClickListener {
+                      if (group.checkedRadioButtonId == 1) group.check(2)
+                      save()
+                      dialog.dismiss()
+                      val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                      pick.addCategory(Intent.CATEGORY_OPENABLE)
+                      pick.type = "image/*"
+                      startActivityForResult(pick, PICK_PHOTO)
+                  }
+                  monthly.setOnClickListener {
+                      Photos.clearCustom(this)
+                      if (group.checkedRadioButtonId == 1) group.check(2)
+                      save()
+                      dialog.dismiss()
+                      recreate()
+                  }
+                  dialog.show()
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  val uri = data?.data
+                  if (requestCode != PICK_PHOTO || resultCode != RESULT_OK || uri == null) return
+                  if (Photos.saveCustom(this, uri)) {
+                      recreate()
+                  } else {
+                      Toast.makeText(this, "Không mở được ảnh này", Toast.LENGTH_LONG).show()
+                  }
               }
 
               private fun showUpcoming() {
@@ -611,12 +717,14 @@ jobs:
                   menu.menu.add(0, 2, 1, "Thêm widget ngày")
                   menu.menu.add(0, 3, 2, "Thêm widget tháng")
                   menu.menu.add(0, 4, 3, "Giao diện sáng / tối")
+                  menu.menu.add(0, 5, 4, "Ảnh nền màn hình chính")
                   menu.setOnMenuItemClickListener { item ->
                       when (item.itemId) {
                           1 -> startActivity(Intent(this, SettingsActivity::class.java))
                           2 -> pinWidget(DayWidgetProvider::class.java)
                           3 -> pinWidget(MonthWidgetProvider::class.java)
                           4 -> pickTheme()
+                          5 -> pickPhotoSettings()
                       }
                       true
                   }
@@ -665,7 +773,7 @@ jobs:
               private fun section(title: String, content: View): LinearLayout {
                   val box = LinearLayout(this)
                   box.orientation = LinearLayout.VERTICAL
-                  box.background = Ui.rounded(colors.card, dp(14).toFloat())
+                  box.background = Ui.rounded(panel(colors.card), dp(14).toFloat())
                   box.setPadding(dp(14), dp(12), dp(14), dp(12))
                   val head = text(15f, colors.text, true)
                   head.text = title
@@ -770,12 +878,8 @@ jobs:
                       if (isToday) {
                           p.style = Paint.Style.FILL
                           p.color = style.todayFill
-                          if (title != null) {
-                              val hw = unit * 0.46f
-                              canvas.drawRoundRect(cx - hw, cy - hw, cx + hw, cy + hw, unit * 0.2f, unit * 0.2f, p)
-                          } else {
-                              canvas.drawCircle(cx, cy, unit * 0.46f, p)
-                          }
+                          val hw = unit * 0.46f
+                          canvas.drawRoundRect(cx - hw, cy - hw, cx + hw, cy + hw, unit * 0.2f, unit * 0.2f, p)
                       } else if (d == selected) {
                           p.style = Paint.Style.STROKE
                           p.strokeWidth = unit * 0.05f
@@ -878,6 +982,126 @@ jobs:
                   g.cornerRadius = radius
                   return g
               }
+          }
+          AMLICH_EOF
+          cat > "app/src/main/java/vn/amlich/app/Photos.kt" <<'AMLICH_EOF'
+          package vn.amlich.app
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Canvas
+          import android.graphics.ColorFilter
+          import android.graphics.ImageDecoder
+          import android.graphics.LinearGradient
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.graphics.RectF
+          import android.graphics.Shader
+          import android.graphics.drawable.Drawable
+          import android.net.Uri
+          import android.os.Build
+          import java.io.File
+          import java.util.Calendar
+
+          object Photos {
+              private const val FILE = "amlich_app"
+              private const val CUSTOM = "app_bg.jpg"
+
+              /** Ảnh có sẵn của một tháng: ba ảnh xáo ngẫu nhiên theo tháng, mỗi ngày đổi một ảnh. */
+              fun monthly(ctx: Context, year: Int, month: Int): Bitmap? {
+                  val ids = (1..3).map {
+                      ctx.resources.getIdentifier("bg_%02d_%d".format(java.util.Locale.US, month, it), "drawable", ctx.packageName)
+                  }.filter { it != 0 }
+                  if (ids.isEmpty()) return null
+                  val order = ids.shuffled(java.util.Random((year * 12 + month).toLong()))
+                  val day = Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+                  val opts = BitmapFactory.Options()
+                  opts.inScaled = false
+                  return BitmapFactory.decodeResource(ctx.resources, order[(day - 1) % order.size], opts)
+              }
+
+              private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+              /** Màn hình chính: 0 = tắt, 1 = thẻ ngày, 2 = toàn màn hình. */
+              fun appMode(ctx: Context): Int = prefs(ctx).getInt("photoMode", 1)
+              fun appDim(ctx: Context): Int = prefs(ctx).getInt("photoDim", 35)
+
+              fun saveApp(ctx: Context, mode: Int, dim: Int) {
+                  prefs(ctx).edit().putInt("photoMode", mode).putInt("photoDim", dim).apply()
+              }
+
+              fun hasCustom(ctx: Context): Boolean = File(ctx.filesDir, CUSTOM).exists()
+
+              fun clearCustom(ctx: Context) {
+                  File(ctx.filesDir, CUSTOM).delete()
+              }
+
+              fun forApp(ctx: Context, year: Int, month: Int): Bitmap? {
+                  if (hasCustom(ctx)) {
+                      BitmapFactory.decodeFile(File(ctx.filesDir, CUSTOM).path)?.let { return it }
+                  }
+                  return monthly(ctx, year, month)
+              }
+
+              /** Chép ảnh người dùng chọn vào bộ nhớ riêng của app, thu nhỏ còn tối đa khoảng 1600 điểm ảnh. */
+              fun saveCustom(ctx: Context, uri: Uri): Boolean {
+                  return try {
+                      val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 28) {
+                          ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
+                              decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                              val longest = maxOf(info.size.width, info.size.height)
+                              if (longest > 1600) {
+                                  decoder.setTargetSize(info.size.width * 1600 / longest, info.size.height * 1600 / longest)
+                              }
+                          }
+                      } else {
+                          val bounds = BitmapFactory.Options()
+                          bounds.inJustDecodeBounds = true
+                          ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                          val opts = BitmapFactory.Options()
+                          opts.inSampleSize = 1
+                          while (maxOf(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 1600) opts.inSampleSize *= 2
+                          ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                      }
+                      if (bmp == null) return false
+                      File(ctx.filesDir, CUSTOM).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                      true
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+          }
+
+          /** Ảnh cắt vừa khung (không méo), tối dần về phía dưới, có bo góc. */
+          class PhotoDrawable(private val photo: Bitmap, private val dim: Int, private val radius: Float) : Drawable() {
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+              override fun draw(canvas: Canvas) {
+                  val box = RectF(bounds)
+                  val path = Path()
+                  path.addRoundRect(box, radius, radius, Path.Direction.CW)
+                  canvas.save()
+                  canvas.clipPath(path)
+                  val scale = maxOf(box.width() / photo.width, box.height() / photo.height)
+                  val w = photo.width * scale
+                  val h = photo.height * scale
+                  val dst = RectF(box.centerX() - w / 2f, box.centerY() - h / 2f, box.centerX() + w / 2f, box.centerY() + h / 2f)
+                  canvas.drawBitmap(photo, null, dst, paint)
+                  val shade = Paint()
+                  val top = (dim * 0.3f * 255 / 100).toInt() shl 24
+                  val bottom = ((dim + 15).coerceAtMost(90) * 255 / 100) shl 24
+                  shade.shader = LinearGradient(0f, box.top, 0f, box.bottom, top, bottom, Shader.TileMode.CLAMP)
+                  canvas.drawRect(box, shade)
+                  canvas.restore()
+              }
+
+              override fun setAlpha(alpha: Int) {}
+              override fun setColorFilter(colorFilter: ColorFilter?) {}
+
+              @Deprecated("Deprecated in Java")
+              override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
           }
           AMLICH_EOF
           cat > "app/src/main/java/vn/amlich/app/MonthView.kt" <<'AMLICH_EOF'
@@ -1363,12 +1587,13 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.graphics.Bitmap
-          import android.graphics.BitmapFactory
           import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.LinearGradient
           import android.graphics.Paint
           import android.graphics.Path
           import android.graphics.RectF
+          import android.graphics.Shader
           import android.graphics.Typeface
           import android.widget.RemoteViews
           import java.util.Calendar
@@ -1414,24 +1639,16 @@ jobs:
               private fun photoToday(ctx: Context, s: Settings): Bitmap? {
                   if (!s.photoBg) return null
                   val c = Calendar.getInstance()
-                  val m = c.get(Calendar.MONTH) + 1
-                  val ids = (1..3).map {
-                      ctx.resources.getIdentifier("bg_%02d_%d".format(java.util.Locale.US, m, it), "drawable", ctx.packageName)
-                  }.filter { it != 0 }
-                  if (ids.isEmpty()) return null
-                  val order = ids.shuffled(java.util.Random((c.get(Calendar.YEAR) * 12 + m).toLong()))
-                  val opts = BitmapFactory.Options()
-                  opts.inScaled = false
-                  return BitmapFactory.decodeResource(ctx.resources, order[(c.get(Calendar.DAY_OF_MONTH) - 1) % order.size], opts)
+                  return Photos.monthly(ctx, c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1)
               }
 
-              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings, photo: Bitmap?, extraDim: Int = 0): Bitmap {
+              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings, photo: Bitmap?): Bitmap {
                   val dens = ctx.resources.displayMetrics.density
                   var wp = (wDp * dens).toInt().coerceAtLeast(40)
                   var hp = (hDp * dens).toInt().coerceAtLeast(40)
                   val m = maxOf(wp, hp)
-                  if (m > 800) {
-                      val k = 800f / m
+                  if (m > 1100) {
+                      val k = 1100f / m
                       wp = (wp * k).toInt().coerceAtLeast(40)
                       hp = (hp * k).toInt().coerceAtLeast(40)
                   }
@@ -1453,7 +1670,15 @@ jobs:
                       val dh = photo.height * scale
                       val dst = RectF((wp - dw) / 2f, (hp - dh) / 2f, (wp + dw) / 2f, (hp + dh) / 2f)
                       c.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
-                      c.drawColor(((s.photoDim + extraDim).coerceIn(0, 90) * 255 / 100) shl 24)
+                      // Phía trên để sáng cho rõ ảnh, tối dần ở vùng có chữ.
+                      val shade = Paint()
+                      val light = (s.photoDim * 0.25f * 255 / 100).toInt() shl 24
+                      val mid = (s.photoDim.coerceIn(0, 90) * 255 / 100) shl 24
+                      val low = ((s.photoDim + 10).coerceIn(0, 90) * 255 / 100) shl 24
+                      shade.shader = LinearGradient(
+                          0f, 0f, 0f, hp.toFloat(), intArrayOf(light, mid, low), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                      )
+                      c.drawRect(0f, 0f, wp.toFloat(), hp.toFloat(), shade)
                       c.restore()
                   }
                   return bmp
@@ -1554,18 +1779,46 @@ jobs:
                   val l = LunarCalendar.toLunar(d, m, y)
 
                   val photo = photoToday(ctx, s)
-                  val onPhoto = photo != null
-                  val bmp = bgBitmap(ctx, wDp, hDp, s, photo, 10)
-                  val canvas = Canvas(bmp)
-                  val pad = minOf(bmp.width, bmp.height) * 0.03f
-                  val solid = onPhoto || s.bgAlpha >= 50
-                  if (solid) {
-                      val bandH = pad + MonthRenderer.titleHeight(bmp.height - 2 * pad, true)
-                      drawBand(canvas, bmp.width.toFloat(), bmp.height.toFloat(), bandH, 22f * (bmp.width / wDp), s.numberColor)
-                  }
-                  val titleColor = if (!solid) s.textColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
-                  canvas.translate(pad, pad)
                   val title = "Tháng $m/$y  ·  ${l.day}/${l.month}" + (if (l.leap) " nhuận" else "") + " ÂL"
+                  val split = photo != null && hDp >= 200f
+                  val onPhoto = photo != null && !split
+                  val bmp = bgBitmap(ctx, wDp, hDp, s, if (onPhoto) photo else null)
+                  val canvas = Canvas(bmp)
+                  val w = bmp.width.toFloat()
+                  val h = bmp.height.toFloat()
+                  val r = 22f * (w / wDp)
+                  val pad = minOf(w, h) * 0.03f
+                  val solid = !split && (onPhoto || s.bgAlpha >= 50)
+                  val titleColor = if (!solid) s.textColor else if (isLight(s.numberColor)) 0xFF212121.toInt() else Color.WHITE
+                  var top = 0f
+                  if (split && photo != null) {
+                      top = h * 0.36f
+                      val path = Path()
+                      path.addRoundRect(RectF(0f, 0f, w, h), r, r, Path.Direction.CW)
+                      canvas.save()
+                      canvas.clipPath(path)
+                      canvas.clipRect(0f, 0f, w, top)
+                      val scale = maxOf(w / photo.width, top / photo.height)
+                      val dw = photo.width * scale
+                      val dh = photo.height * scale
+                      val dst = RectF((w - dw) / 2f, (top - dh) / 2f, (w + dw) / 2f, (top + dh) / 2f)
+                      canvas.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                      val shade = Paint()
+                      shade.shader = LinearGradient(0f, top * 0.55f, 0f, top, 0, 0xB0000000.toInt(), Shader.TileMode.CLAMP)
+                      canvas.drawRect(0f, top * 0.55f, w, top, shade)
+                      canvas.restore()
+                      val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+                      tp.textAlign = Paint.Align.CENTER
+                      tp.typeface = Typeface.DEFAULT_BOLD
+                      tp.color = Color.WHITE
+                      tp.textSize = minOf(top * 0.16f, w * 0.058f) * (s.calScale / 100f)
+                      tp.setShadowLayer(tp.textSize * 0.2f, 0f, 0f, 0xCC000000.toInt())
+                      canvas.drawText(title, w / 2f, top - tp.textSize * 0.6f, tp)
+                  } else if (solid) {
+                      val bandH = pad + MonthRenderer.titleHeight(h - 2 * pad, true)
+                      drawBand(canvas, w, h, bandH, r, s.numberColor)
+                  }
+                  canvas.translate(pad, top + pad)
                   val style = if (onPhoto) {
                       MonthRenderer.Style(
                           Color.WHITE, 0xFFE0E0E0.toInt(), 0xFFFF8A80.toInt(), 0xFFFFD54F.toInt(),
@@ -1575,7 +1828,7 @@ jobs:
                       MonthRenderer.Style(s.textColor, s.subColor, s.numberColor, s.eventColor, s.calScale / 100f, titleColor, s.numberColor)
                   }
                   MonthRenderer.draw(
-                      canvas, bmp.width - 2 * pad, bmp.height - 2 * pad, y, m, y, m, d, 0, title, style
+                      canvas, w - 2 * pad, h - top - 2 * pad, y, m, y, m, d, 0, if (split) null else title, style
                   )
 
                   val rv = RemoteViews(ctx.packageName, R.layout.widget_month)
@@ -1839,7 +2092,7 @@ jobs:
                       im = Image.open(io.BytesIO(data)).convert("RGB")
                   except Exception:
                       return False
-                  im.thumbnail((960, 960))
+                  im.thumbnail((1280, 1280))
                   seen.add(p["title"])
                   chosen.append((p["title"], clean(m.get("Artist", {}).get("value")), lic, i["descriptionurl"], im))
                   return True
