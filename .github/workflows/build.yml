@@ -1754,6 +1754,10 @@ jobs:
           UA = {"User-Agent": "LichAmWallpapers/1.0 (https://github.com/pdd30596-sys/Licham)"}
           # Tên file trên Wikimedia Commons được chọn cố định; tháng nào thiếu thì tìm theo từ khóa.
           PINNED = {
+              1: ['File:Thị trấn Mộc Châu, Sơn La.jpg', 'File:Mộc Châu District, Vietnam (Unsplash).jpg', 'File:Quảng trường huyện Mộc Châu.jpg'],
+              8: ['File:LANTERNS OF HOI AN 02.jpg', 'File:Lanterns in Hoi An 3.jpg', 'File:Lanterns in Hoi An 2.jpg'],
+              10: ['File:Flycam view of road at Ma Pi Leng pass.png', 'File:Ma Pi Leng Pass winding road Ha Giang Vietnam.jpg', 'File:Mã Pí Lèng, Vietnam.jpg'],
+              12: ['File:Bai-sao-phu-quoc-tuonglamphotos.jpg', 'File:Jw-marriott-phu-quoc-bai-kem.jpg', 'File:Bãi Sao Beach.jpg'],
               2: ['File:Hanoi, Vietnam, Hoan Kiem Lake.jpg', 'File:Hanoi, Vietnam, Tree branches at Hoan Kiem Lake.jpg', 'File:Hanoi, Vietnam, Sunset at Hoan Kiem Lake.jpg'],
               3: ['File:Gate in Imperial City, Huế (III).jpg', 'File:Hue Vietnam Citadel-of-Huế-21.jpg', 'File:Vietnam, Hue, Imperial City of Hue, Enclosure.jpg'],
               4: ['File:Saigon in-night, 2015.jpg', 'File:Saigon at Blue Hour.jpg', 'File:SaiGon my home town (15036485488).jpg'],
