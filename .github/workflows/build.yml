@@ -29,8 +29,8 @@ jobs:
                   applicationId "vn.amlich.app"
                   minSdk 26
                   targetSdk 34
-                  versionCode 6
-                  versionName "1.5"
+                  versionCode 7
+                  versionName "1.6"
               }
 
               signingConfigs {
@@ -64,6 +64,10 @@ jobs:
           cat > "app/src/main/AndroidManifest.xml" <<'AMLICH_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.SET_WALLPAPER" />
 
               <application
                   android:allowBackup="true"
@@ -114,6 +118,8 @@ jobs:
                       android:exported="false">
                       <intent-filter>
                           <action android:name="vn.amlich.app.REFRESH" />
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                           <action android:name="android.intent.action.DATE_CHANGED" />
                           <action android:name="android.intent.action.TIME_SET" />
                           <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -360,6 +366,7 @@ jobs:
           package vn.amlich.app
 
           import android.app.Activity
+          import android.Manifest
           import android.app.AlertDialog
           import android.appwidget.AppWidgetManager
           import android.content.BroadcastReceiver
@@ -367,12 +374,15 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.os.Build
           import android.graphics.Typeface
           import android.os.Bundle
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
           import android.widget.Button
+          import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.NumberPicker
           import android.widget.PopupMenu
@@ -386,6 +396,7 @@ jobs:
 
           class MainActivity : Activity() {
               private val PICK_PHOTO = 7
+              private val ASK_NOTIFY = 8
               private lateinit var colors: Ui.Palette
               private lateinit var monthView: MonthView
               private lateinit var titleView: TextView
@@ -585,6 +596,49 @@ jobs:
                   }
               }
 
+              private fun pickLockScreen() {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding(dp(20), dp(8), dp(20), 0)
+                  val notify = CheckBox(this)
+                  notify.text = "Thông báo ghim ngày âm"
+                  notify.isChecked = LockScreen.notifyOn(this)
+                  box.addView(notify)
+                  val wall = CheckBox(this)
+                  wall.text = "Hình nền khóa có lịch âm"
+                  wall.isChecked = LockScreen.wallpaperOn(this)
+                  box.addView(wall)
+                  val note = text(13f, colors.sub, false)
+                  note.text = "Hình nền khóa sẽ thay ảnh khóa hiện tại của máy và đổi mỗi ngày. " +
+                      "Khi tắt, ảnh cũ không tự khôi phục."
+                  note.setPadding(0, dp(8), 0, 0)
+                  box.addView(note)
+                  AlertDialog.Builder(this)
+                      .setTitle("Màn hình khóa")
+                      .setView(box)
+                      .setPositiveButton("Áp dụng") { _, _ ->
+                          LockScreen.save(this, notify.isChecked, wall.isChecked)
+                          if (notify.isChecked && Build.VERSION.SDK_INT >= 33 &&
+                              checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                          ) {
+                              requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_NOTIFY)
+                          }
+                          WidgetUpdater.updateAll(this)
+                      }
+                      .setNegativeButton("Hủy", null)
+                      .show()
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode != ASK_NOTIFY) return
+                  if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                      WidgetUpdater.updateAll(this)
+                  } else {
+                      Toast.makeText(this, "Hãy bật quyền thông báo cho Lịch Âm trong Cài đặt của máy", Toast.LENGTH_LONG).show()
+                  }
+              }
+
               private fun pickPhotoSettings() {
                   val box = LinearLayout(this)
                   box.orientation = LinearLayout.VERTICAL
@@ -718,6 +772,7 @@ jobs:
                   menu.menu.add(0, 3, 2, "Thêm widget tháng")
                   menu.menu.add(0, 4, 3, "Giao diện sáng / tối")
                   menu.menu.add(0, 5, 4, "Ảnh nền màn hình chính")
+                  menu.menu.add(0, 6, 5, "Màn hình khóa")
                   menu.setOnMenuItemClickListener { item ->
                       when (item.itemId) {
                           1 -> startActivity(Intent(this, SettingsActivity::class.java))
@@ -725,6 +780,7 @@ jobs:
                           3 -> pinWidget(MonthWidgetProvider::class.java)
                           4 -> pickTheme()
                           5 -> pickPhotoSettings()
+                          6 -> pickLockScreen()
                       }
                       true
                   }
@@ -1102,6 +1158,159 @@ jobs:
 
               @Deprecated("Deprecated in Java")
               override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+          }
+          AMLICH_EOF
+          cat > "app/src/main/java/vn/amlich/app/LockScreen.kt" <<'AMLICH_EOF'
+          package vn.amlich.app
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.WallpaperManager
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import android.graphics.drawable.Icon
+          import java.util.Calendar
+
+          /** Đưa ngày âm ra màn hình khóa: thông báo ghim và (tùy chọn) hình nền khóa. */
+          object LockScreen {
+              private const val FILE = "amlich_app"
+              private const val CHANNEL = "lich_am_hom_nay"
+              private const val ID = 1
+
+              private fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+              fun notifyOn(ctx: Context): Boolean = prefs(ctx).getBoolean("lockNotify", false)
+              fun wallpaperOn(ctx: Context): Boolean = prefs(ctx).getBoolean("lockWall", false)
+
+              fun save(ctx: Context, notify: Boolean, wallpaper: Boolean) {
+                  prefs(ctx).edit().putBoolean("lockNotify", notify).putBoolean("lockWall", wallpaper)
+                      .remove("wallDay").apply()
+              }
+
+              fun update(ctx: Context) {
+                  updateNotification(ctx)
+                  updateWallpaper(ctx)
+              }
+
+              private fun updateNotification(ctx: Context) {
+                  val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                  if (!notifyOn(ctx)) {
+                      nm.cancel(ID)
+                      return
+                  }
+                  val channel = NotificationChannel(CHANNEL, "Ngày âm hôm nay", NotificationManager.IMPORTANCE_DEFAULT)
+                  channel.setSound(null, null)
+                  channel.enableVibration(false)
+                  channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                  nm.createNotificationChannel(channel)
+
+                  val c = Calendar.getInstance()
+                  val d = c.get(Calendar.DAY_OF_MONTH)
+                  val m = c.get(Calendar.MONTH) + 1
+                  val y = c.get(Calendar.YEAR)
+                  val l = LunarCalendar.toLunar(d, m, y)
+                  val title = "Âm lịch " + l.day + "/" + l.month + (if (l.leap) " nhuận" else "") +
+                      " năm " + LunarCalendar.yearName(l.year)
+                  var text = LunarCalendar.dowName(d, m, y) + ", " + d + "/" + m + " · Ngày " + LunarCalendar.dayName(d, m, y)
+                  val ev = LunarCalendar.eventOf(d, m, l)
+                  if (ev.isNotEmpty()) text = ev + " · " + text
+
+                  val open = PendingIntent.getActivity(
+                      ctx, 2, Intent(ctx, MainActivity::class.java),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val n = Notification.Builder(ctx, CHANNEL)
+                      .setSmallIcon(dayIcon(l.day))
+                      .setContentTitle(title)
+                      .setContentText(text)
+                      .setStyle(Notification.BigTextStyle().bigText(text + "\nGiờ hoàng đạo: " + LunarCalendar.goodHours(d, m, y)))
+                      .setContentIntent(open)
+                      .setOngoing(true)
+                      .setOnlyAlertOnce(true)
+                      .setShowWhen(false)
+                      .setVisibility(Notification.VISIBILITY_PUBLIC)
+                      .build()
+                  nm.notify(ID, n)
+              }
+
+              /** Biểu tượng trên thanh trạng thái là chính số ngày âm. */
+              private fun dayIcon(day: Int): Icon {
+                  val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                  p.color = Color.WHITE
+                  p.textAlign = Paint.Align.CENTER
+                  p.typeface = Typeface.DEFAULT_BOLD
+                  p.textSize = 72f
+                  Canvas(bmp).drawText(day.toString(), 48f, 48f - (p.ascent() + p.descent()) / 2f, p)
+                  return Icon.createWithBitmap(bmp)
+              }
+
+              /** Vẽ lại hình nền khóa mỗi ngày một lần. */
+              private fun updateWallpaper(ctx: Context) {
+                  if (!wallpaperOn(ctx)) return
+                  val c = Calendar.getInstance()
+                  val d = c.get(Calendar.DAY_OF_MONTH)
+                  val m = c.get(Calendar.MONTH) + 1
+                  val y = c.get(Calendar.YEAR)
+                  val key = y * 10000 + m * 100 + d
+                  if (prefs(ctx).getInt("wallDay", 0) == key) return
+
+                  val dm = ctx.resources.displayMetrics
+                  val w = dm.widthPixels
+                  val h = dm.heightPixels
+                  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(bmp)
+                  canvas.drawColor(0xFF1E1E1E.toInt())
+                  val photo = Photos.forApp(ctx, y, m)
+                  if (photo != null) {
+                      val scale = maxOf(w.toFloat() / photo.width, h.toFloat() / photo.height)
+                      val pw = photo.width * scale
+                      val ph = photo.height * scale
+                      val dst = RectF((w - pw) / 2f, (h - ph) / 2f, (w + pw) / 2f, (h + ph) / 2f)
+                      canvas.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                      canvas.drawColor(0x40000000)
+                  }
+
+                  // Đặt lịch ở nửa dưới để không đè lên đồng hồ của máy.
+                  val l = LunarCalendar.toLunar(d, m, y)
+                  val box = Paint(Paint.ANTI_ALIAS_FLAG)
+                  box.color = 0x99000000.toInt()
+                  canvas.drawRoundRect(RectF(w * 0.08f, h * 0.52f, w * 0.92f, h * 0.76f), w * 0.05f, w * 0.05f, box)
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                  p.textAlign = Paint.Align.CENTER
+                  fun line(text: String, size: Float, y0: Float, color: Int, bold: Boolean) {
+                      p.textSize = size
+                      p.color = color
+                      p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                      val tw = p.measureText(text)
+                      if (tw > w * 0.78f) p.textSize = size * w * 0.78f / tw
+                      canvas.drawText(text, w / 2f, y0, p)
+                  }
+                  line(LunarCalendar.dowName(d, m, y) + " · " + d + "/" + m + "/" + y, w * 0.043f, h * 0.555f, Color.WHITE, false)
+                  line(l.day.toString(), w * 0.2f, h * 0.655f, Color.WHITE, true)
+                  line(
+                      "Tháng " + l.month + (if (l.leap) " nhuận" else "") + " năm " + LunarCalendar.yearName(l.year),
+                      w * 0.048f, h * 0.695f, Color.WHITE, true
+                  )
+                  val ev = LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
+                  line(ev, w * 0.042f, h * 0.735f, 0xFFFFD54F.toInt(), true)
+
+                  try {
+                      WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                      prefs(ctx).edit().putInt("wallDay", key).apply()
+                  } catch (e: Exception) {
+                      android.util.Log.w("LichAm", "Không đặt được hình nền khóa", e)
+                  }
+                  bmp.recycle()
+              }
           }
           AMLICH_EOF
           cat > "app/src/main/java/vn/amlich/app/MonthView.kt" <<'AMLICH_EOF'
@@ -1602,6 +1811,7 @@ jobs:
               const val ACTION_REFRESH = "vn.amlich.app.REFRESH"
 
               fun updateAll(ctx: Context) {
+                  LockScreen.update(ctx)
                   val mgr = AppWidgetManager.getInstance(ctx)
                   for (id in mgr.getAppWidgetIds(ComponentName(ctx, DayWidgetProvider::class.java))) {
                       updateDay(ctx, mgr, id)
