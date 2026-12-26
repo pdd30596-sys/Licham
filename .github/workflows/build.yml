@@ -29,8 +29,8 @@ jobs:
                   applicationId "vn.amlich.app"
                   minSdk 26
                   targetSdk 34
-                  versionCode 7
-                  versionName "1.6"
+                  versionCode 8
+                  versionName "1.7"
               }
 
               signingConfigs {
@@ -88,6 +88,10 @@ jobs:
                       android:name=".SettingsActivity"
                       android:exported="false"
                       android:label="Tùy chỉnh widget" />
+
+                  <activity android:name=".SettingsHomeActivity" android:exported="false" />
+                  <activity android:name=".EditorActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+                  <activity android:name=".PickActivity" android:exported="false" />
 
                   <receiver
                       android:name=".DayWidgetProvider"
@@ -366,37 +370,24 @@ jobs:
           package vn.amlich.app
 
           import android.app.Activity
-          import android.Manifest
           import android.app.AlertDialog
-          import android.appwidget.AppWidgetManager
           import android.content.BroadcastReceiver
-          import android.content.ComponentName
           import android.content.Context
           import android.content.Intent
           import android.content.IntentFilter
-          import android.content.pm.PackageManager
-          import android.os.Build
           import android.graphics.Typeface
           import android.os.Bundle
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
-          import android.widget.Button
-          import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.NumberPicker
-          import android.widget.PopupMenu
-          import android.widget.RadioButton
-          import android.widget.RadioGroup
-          import android.widget.SeekBar
           import android.widget.ScrollView
           import android.widget.TextView
-          import android.widget.Toast
           import java.util.Calendar
 
           class MainActivity : Activity() {
-              private val PICK_PHOTO = 7
-              private val ASK_NOTIFY = 8
+              private var openedSettings = false
               private lateinit var colors: Ui.Palette
               private lateinit var monthView: MonthView
               private lateinit var titleView: TextView
@@ -449,7 +440,10 @@ jobs:
                   today.setOnClickListener { goToday() }
                   bar.addView(today)
                   val gear = tool("⚙", "Cài đặt") {}
-                  gear.setOnClickListener { showMenu(gear) }
+                  gear.setOnClickListener {
+                      openedSettings = true
+                      startActivity(Intent(this, SettingsHomeActivity::class.java))
+                  }
                   bar.addView(gear)
                   if (photoMode == 2) bar.background = Ui.rounded(panel(colors.bg), 0f)
                   root.addView(bar)
@@ -498,7 +492,8 @@ jobs:
 
               override fun onResume() {
                   super.onResume()
-                  if (appliedMode != Ui.mode(this)) {
+                  if (openedSettings || appliedMode != Ui.mode(this)) {
+                      openedSettings = false
                       recreate()
                       return
                   }
@@ -583,133 +578,17 @@ jobs:
 
               private fun showPhoto() {
                   if (photoMode == 0) return
-                  val photo = Photos.forApp(this, year, month) ?: return
+                  val found = Photos.forTarget(this, "app", year, month) ?: return
+                  val adj = Adj.load(this, "app", found.second)
                   val dim = Photos.appDim(this)
                   if (photoMode == 2) {
-                      root.background = PhotoDrawable(photo, dim, 0f)
+                      root.background = PhotoDrawable(found.first, adj, dim, 0f)
                   } else {
-                      hero.background = PhotoDrawable(photo, dim, dp(14).toFloat())
+                      hero.background = PhotoDrawable(found.first, adj, dim, dp(14).toFloat())
                       for (tv in listOf(bigDay, bigMonth, info)) {
                           tv.setTextColor(0xFFFFFFFF.toInt())
                           tv.setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), 0xCC000000.toInt())
                       }
-                  }
-              }
-
-              private fun pickLockScreen() {
-                  val box = LinearLayout(this)
-                  box.orientation = LinearLayout.VERTICAL
-                  box.setPadding(dp(20), dp(8), dp(20), 0)
-                  val notify = CheckBox(this)
-                  notify.text = "Thông báo ghim ngày âm"
-                  notify.isChecked = LockScreen.notifyOn(this)
-                  box.addView(notify)
-                  val wall = CheckBox(this)
-                  wall.text = "Hình nền khóa có lịch âm"
-                  wall.isChecked = LockScreen.wallpaperOn(this)
-                  box.addView(wall)
-                  val note = text(13f, colors.sub, false)
-                  note.text = "Hình nền khóa sẽ thay ảnh khóa hiện tại của máy và đổi mỗi ngày. " +
-                      "Khi tắt, ảnh cũ không tự khôi phục."
-                  note.setPadding(0, dp(8), 0, 0)
-                  box.addView(note)
-                  AlertDialog.Builder(this)
-                      .setTitle("Màn hình khóa")
-                      .setView(box)
-                      .setPositiveButton("Áp dụng") { _, _ ->
-                          LockScreen.save(this, notify.isChecked, wall.isChecked)
-                          if (notify.isChecked && Build.VERSION.SDK_INT >= 33 &&
-                              checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                          ) {
-                              requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_NOTIFY)
-                          }
-                          WidgetUpdater.updateAll(this)
-                      }
-                      .setNegativeButton("Hủy", null)
-                      .show()
-              }
-
-              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-                  if (requestCode != ASK_NOTIFY) return
-                  if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                      WidgetUpdater.updateAll(this)
-                  } else {
-                      Toast.makeText(this, "Hãy bật quyền thông báo cho Lịch Âm trong Cài đặt của máy", Toast.LENGTH_LONG).show()
-                  }
-              }
-
-              private fun pickPhotoSettings() {
-                  val box = LinearLayout(this)
-                  box.orientation = LinearLayout.VERTICAL
-                  box.setPadding(dp(20), dp(8), dp(20), 0)
-                  val group = RadioGroup(this)
-                  listOf("Không dùng ảnh", "Ảnh ở thẻ ngày", "Ảnh toàn màn hình").forEachIndexed { i, label ->
-                      val rb = RadioButton(this)
-                      rb.id = i + 1
-                      rb.text = label
-                      group.addView(rb)
-                  }
-                  group.check(photoMode + 1)
-                  box.addView(group)
-                  val label = text(14f, colors.text, false)
-                  label.text = "Độ tối của ảnh"
-                  label.setPadding(0, dp(10), 0, 0)
-                  box.addView(label)
-                  val seek = SeekBar(this)
-                  seek.max = 70
-                  seek.progress = Photos.appDim(this)
-                  box.addView(seek)
-
-                  fun save() {
-                      Photos.saveApp(this, group.checkedRadioButtonId - 1, seek.progress)
-                  }
-
-                  val own = Button(this)
-                  own.text = "Chọn ảnh của tôi"
-                  box.addView(own)
-                  val monthly = Button(this)
-                  monthly.text = "Dùng ảnh theo tháng"
-                  box.addView(monthly)
-                  val scroll = ScrollView(this)
-                  scroll.addView(box)
-                  val dialog = AlertDialog.Builder(this)
-                      .setTitle("Ảnh nền màn hình chính")
-                      .setView(scroll)
-                      .setPositiveButton("Áp dụng") { _, _ ->
-                          save()
-                          recreate()
-                      }
-                      .setNegativeButton("Hủy", null)
-                      .create()
-                  own.setOnClickListener {
-                      if (group.checkedRadioButtonId == 1) group.check(2)
-                      save()
-                      dialog.dismiss()
-                      val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
-                      pick.addCategory(Intent.CATEGORY_OPENABLE)
-                      pick.type = "image/*"
-                      startActivityForResult(pick, PICK_PHOTO)
-                  }
-                  monthly.setOnClickListener {
-                      Photos.clearCustom(this)
-                      if (group.checkedRadioButtonId == 1) group.check(2)
-                      save()
-                      dialog.dismiss()
-                      recreate()
-                  }
-                  dialog.show()
-              }
-
-              @Deprecated("Deprecated in Java")
-              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-                  super.onActivityResult(requestCode, resultCode, data)
-                  val uri = data?.data
-                  if (requestCode != PICK_PHOTO || resultCode != RESULT_OK || uri == null) return
-                  if (Photos.saveCustom(this, uri)) {
-                      recreate()
-                  } else {
-                      Toast.makeText(this, "Không mở được ảnh này", Toast.LENGTH_LONG).show()
                   }
               }
 
@@ -763,48 +642,6 @@ jobs:
                       }
                       .setNegativeButton("Hủy", null)
                       .show()
-              }
-
-              private fun showMenu(anchor: View) {
-                  val menu = PopupMenu(this, anchor)
-                  menu.menu.add(0, 1, 0, "Tùy chỉnh widget")
-                  menu.menu.add(0, 2, 1, "Thêm widget ngày")
-                  menu.menu.add(0, 3, 2, "Thêm widget tháng")
-                  menu.menu.add(0, 4, 3, "Giao diện sáng / tối")
-                  menu.menu.add(0, 5, 4, "Ảnh nền màn hình chính")
-                  menu.menu.add(0, 6, 5, "Màn hình khóa")
-                  menu.setOnMenuItemClickListener { item ->
-                      when (item.itemId) {
-                          1 -> startActivity(Intent(this, SettingsActivity::class.java))
-                          2 -> pinWidget(DayWidgetProvider::class.java)
-                          3 -> pinWidget(MonthWidgetProvider::class.java)
-                          4 -> pickTheme()
-                          5 -> pickPhotoSettings()
-                          6 -> pickLockScreen()
-                      }
-                      true
-                  }
-                  menu.show()
-              }
-
-              private fun pickTheme() {
-                  AlertDialog.Builder(this)
-                      .setTitle("Giao diện")
-                      .setSingleChoiceItems(arrayOf("Theo máy", "Sáng", "Tối"), Ui.mode(this)) { dialog, which ->
-                          Ui.setMode(this, which)
-                          dialog.dismiss()
-                          recreate()
-                      }
-                      .show()
-              }
-
-              private fun pinWidget(cls: Class<*>) {
-                  val mgr = AppWidgetManager.getInstance(this)
-                  if (mgr.isRequestPinAppWidgetSupported) {
-                      mgr.requestPinAppWidget(ComponentName(this, cls), null, null)
-                  } else {
-                      Toast.makeText(this, "Nhấn giữ màn hình chính → Widget → Lịch Âm để thêm", Toast.LENGTH_LONG).show()
-                  }
               }
 
               private fun text(size: Float, color: Int, bold: Boolean): TextView {
@@ -1088,21 +925,54 @@ jobs:
                   prefs(ctx).edit().putInt("photoMode", mode).putInt("photoDim", dim).apply()
               }
 
-              fun hasCustom(ctx: Context): Boolean = File(ctx.filesDir, CUSTOM).exists()
+              val PLACES = arrayOf(
+                  "Mộc Châu", "Hà Nội", "Huế", "TP Hồ Chí Minh", "Ninh Bình", "Đà Nẵng",
+                  "Hạ Long", "Hội An", "Mù Cang Chải", "Hà Giang", "Đà Lạt", "Phú Quốc"
+              )
 
-              fun clearCustom(ctx: Context) {
-                  File(ctx.filesDir, CUSTOM).delete()
+              /** "" = tự đổi theo tháng, "own" = ảnh trong máy, còn lại là tên ảnh có sẵn. */
+              fun source(ctx: Context, target: String): String {
+                  val saved = prefs(ctx).getString("$target.src", null)
+                  if (saved != null) return saved
+                  return if (target != "widget" && File(ctx.filesDir, CUSTOM).exists()) "own" else ""
               }
 
-              fun forApp(ctx: Context, year: Int, month: Int): Bitmap? {
-                  if (hasCustom(ctx)) {
-                      BitmapFactory.decodeFile(File(ctx.filesDir, CUSTOM).path)?.let { return it }
+              fun setSource(ctx: Context, target: String, value: String) {
+                  prefs(ctx).edit().putString("$target.src", value).remove("wallDay").apply()
+              }
+
+              private fun ownFile(ctx: Context, target: String): File {
+                  val own = File(ctx.filesDir, "own_$target.jpg")
+                  return if (own.exists()) own else File(ctx.filesDir, CUSTOM)
+              }
+
+              private fun builtIn(ctx: Context, name: String): Bitmap? {
+                  val res = ctx.resources.getIdentifier(name, "drawable", ctx.packageName)
+                  if (res == 0) return null
+                  val opts = BitmapFactory.Options()
+                  opts.inScaled = false
+                  return BitmapFactory.decodeResource(ctx.resources, res, opts)
+              }
+
+              /** Ảnh đang dùng của một nơi, kèm mã ảnh để nhớ khung cắt. */
+              fun forTarget(ctx: Context, target: String, year: Int, month: Int): Pair<Bitmap, String>? {
+                  val src = source(ctx, target)
+                  if (src == "own") {
+                      val f = ownFile(ctx, target)
+                      BitmapFactory.decodeFile(f.path)?.let { return Pair(it, "own" + f.lastModified()) }
+                  } else if (src.isNotEmpty()) {
+                      builtIn(ctx, src)?.let { return Pair(it, src) }
                   }
-                  return monthly(ctx, year, month)
+                  val ids = (1..3).map { "bg_%02d_%d".format(java.util.Locale.US, month, it) }
+                      .filter { ctx.resources.getIdentifier(it, "drawable", ctx.packageName) != 0 }
+                  if (ids.isEmpty()) return null
+                  val order = ids.shuffled(java.util.Random((year * 12 + month).toLong()))
+                  val name = order[(Calendar.getInstance().get(Calendar.DAY_OF_MONTH) - 1) % order.size]
+                  return builtIn(ctx, name)?.let { Pair(it, name) }
               }
 
-              /** Chép ảnh người dùng chọn vào bộ nhớ riêng của app, thu nhỏ còn tối đa khoảng 1600 điểm ảnh. */
-              fun saveCustom(ctx: Context, uri: Uri): Boolean {
+              /** Chép ảnh người dùng chọn vào bộ nhớ riêng của app, tối đa khoảng 1600 điểm ảnh. */
+              fun saveOwn(ctx: Context, target: String, uri: Uri): Boolean {
                   return try {
                       val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 28) {
                           ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
@@ -1122,7 +992,8 @@ jobs:
                           ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
                       }
                       if (bmp == null) return false
-                      File(ctx.filesDir, CUSTOM).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                      File(ctx.filesDir, "own_$target.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                      setSource(ctx, target, "own")
                       true
                   } catch (e: Exception) {
                       false
@@ -1131,20 +1002,14 @@ jobs:
           }
 
           /** Ảnh cắt vừa khung (không méo), tối dần về phía dưới, có bo góc. */
-          class PhotoDrawable(private val photo: Bitmap, private val dim: Int, private val radius: Float) : Drawable() {
-              private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-              override fun draw(canvas: Canvas) {
+          class PhotoDrawable(private val photo: Bitmap, private val adj: Adj, private val dim: Int, private val radius: Float) : Drawable() {
+                            override fun draw(canvas: Canvas) {
                   val box = RectF(bounds)
                   val path = Path()
                   path.addRoundRect(box, radius, radius, Path.Direction.CW)
                   canvas.save()
                   canvas.clipPath(path)
-                  val scale = maxOf(box.width() / photo.width, box.height() / photo.height)
-                  val w = photo.width * scale
-                  val h = photo.height * scale
-                  val dst = RectF(box.centerX() - w / 2f, box.centerY() - h / 2f, box.centerX() + w / 2f, box.centerY() + h / 2f)
-                  canvas.drawBitmap(photo, null, dst, paint)
+                  adj.draw(canvas, photo, box)
                   val shade = Paint()
                   val top = (dim * 0.3f * 255 / 100).toInt() shl 24
                   val bottom = ((dim + 15).coerceAtMost(90) * 255 / 100) shl 24
@@ -1269,39 +1134,13 @@ jobs:
                   val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                   val canvas = Canvas(bmp)
                   canvas.drawColor(0xFF1E1E1E.toInt())
-                  val photo = Photos.forApp(ctx, y, m)
-                  if (photo != null) {
-                      val scale = maxOf(w.toFloat() / photo.width, h.toFloat() / photo.height)
-                      val pw = photo.width * scale
-                      val ph = photo.height * scale
-                      val dst = RectF((w - pw) / 2f, (h - ph) / 2f, (w + pw) / 2f, (h + ph) / 2f)
-                      canvas.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
-                      canvas.drawColor(0x40000000)
+                  Photos.forTarget(ctx, "lock", y, m)?.let {
+                      Adj.load(ctx, "lock", it.second).draw(canvas, it.first, RectF(0f, 0f, w.toFloat(), h.toFloat()))
                   }
-
-                  // Đặt lịch ở nửa dưới để không đè lên đồng hồ của máy.
-                  val l = LunarCalendar.toLunar(d, m, y)
-                  val box = Paint(Paint.ANTI_ALIAS_FLAG)
-                  box.color = 0x99000000.toInt()
-                  canvas.drawRoundRect(RectF(w * 0.08f, h * 0.52f, w * 0.92f, h * 0.76f), w * 0.05f, w * 0.05f, box)
-                  val p = Paint(Paint.ANTI_ALIAS_FLAG)
-                  p.textAlign = Paint.Align.CENTER
-                  fun line(text: String, size: Float, y0: Float, color: Int, bold: Boolean) {
-                      p.textSize = size
-                      p.color = color
-                      p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                      val tw = p.measureText(text)
-                      if (tw > w * 0.78f) p.textSize = size * w * 0.78f / tw
-                      canvas.drawText(text, w / 2f, y0, p)
-                  }
-                  line(LunarCalendar.dowName(d, m, y) + " · " + d + "/" + m + "/" + y, w * 0.043f, h * 0.555f, Color.WHITE, false)
-                  line(l.day.toString(), w * 0.2f, h * 0.655f, Color.WHITE, true)
-                  line(
-                      "Tháng " + l.month + (if (l.leap) " nhuận" else "") + " năm " + LunarCalendar.yearName(l.year),
-                      w * 0.048f, h * 0.695f, Color.WHITE, true
+                  canvas.drawColor((LockLayout.dim(ctx) * 255 / 100) shl 24)
+                  LockLayout.draw(
+                      canvas, w.toFloat(), h.toFloat(), LockLayout.load(ctx), LockLayout.group(ctx), LockLayout.boxAlpha(ctx)
                   )
-                  val ev = LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
-                  line(ev, w * 0.042f, h * 0.735f, 0xFFFFD54F.toInt(), true)
 
                   try {
                       WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
@@ -1310,6 +1149,817 @@ jobs:
                       android.util.Log.w("LichAm", "Không đặt được hình nền khóa", e)
                   }
                   bmp.recycle()
+              }
+          }
+          AMLICH_EOF
+          cat > "app/src/main/java/vn/amlich/app/Editing.kt" <<'AMLICH_EOF'
+          package vn.amlich.app
+
+          import android.content.Context
+          import android.content.SharedPreferences
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.ColorMatrix
+          import android.graphics.ColorMatrixColorFilter
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import java.util.Calendar
+
+          fun appPrefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("amlich_app", Context.MODE_PRIVATE)
+
+          /**
+           * Thiết lập ảnh của một nơi dùng ("lock", "app", "widget").
+           * Khung cắt (zoom, ox, oy) được nhớ riêng cho từng ảnh.
+           */
+          class Adj(
+              var zoom: Float = 1f, var ox: Float = 0f, var oy: Float = 0f,
+              var bright: Int = 100, var contrast: Int = 100, var sat: Int = 100, var blur: Int = 0
+          ) {
+              companion object {
+                  fun load(ctx: Context, target: String, photoId: String): Adj {
+                      val p = appPrefs(ctx)
+                      val c = "$target.$photoId"
+                      return Adj(
+                          p.getFloat("$c.zoom", 1f), p.getFloat("$c.ox", 0f), p.getFloat("$c.oy", 0f),
+                          p.getInt("$target.bright", 100), p.getInt("$target.contrast", 100),
+                          p.getInt("$target.sat", 100), p.getInt("$target.blur", 0)
+                      )
+                  }
+              }
+
+              fun save(ctx: Context, target: String, photoId: String) {
+                  val c = "$target.$photoId"
+                  appPrefs(ctx).edit()
+                      .putFloat("$c.zoom", zoom).putFloat("$c.ox", ox).putFloat("$c.oy", oy)
+                      .putInt("$target.bright", bright).putInt("$target.contrast", contrast)
+                      .putInt("$target.sat", sat).putInt("$target.blur", blur)
+                      .apply()
+              }
+
+              /** Vùng ảnh được vẽ: phủ kín khung, giữ tỉ lệ, dời theo ox/oy trong phạm vi phần dư. */
+              fun place(photo: Bitmap, box: RectF): RectF {
+                  val scale = maxOf(box.width() / photo.width, box.height() / photo.height) * zoom
+                  val w = photo.width * scale
+                  val h = photo.height * scale
+                  val cx = box.centerX() + ox * (w - box.width()) / 2f
+                  val cy = box.centerY() + oy * (h - box.height()) / 2f
+                  return RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+              }
+
+              fun pan(photo: Bitmap, box: RectF, dx: Float, dy: Float) {
+                  val r = place(photo, box)
+                  val spareX = r.width() - box.width()
+                  val spareY = r.height() - box.height()
+                  if (spareX > 1f) ox = (ox + 2f * dx / spareX).coerceIn(-1f, 1f)
+                  if (spareY > 1f) oy = (oy + 2f * dy / spareY).coerceIn(-1f, 1f)
+              }
+
+              fun draw(canvas: Canvas, photo: Bitmap, box: RectF) {
+                  var src = photo
+                  if (blur > 0) {
+                      val w = maxOf(8, photo.width / (1 + blur * 3))
+                      val h = maxOf(8, photo.height / (1 + blur * 3))
+                      var step = photo
+                      while (step.width / 2 > w) step = Bitmap.createScaledBitmap(step, step.width / 2, maxOf(8, step.height / 2), true)
+                      src = Bitmap.createScaledBitmap(step, w, h, true)
+                  }
+                  val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                  val m = ColorMatrix()
+                  m.setSaturation(sat / 100f)
+                  val k = contrast / 100f
+                  val b = bright / 100f
+                  val shift = 128f * (1f - k) * b
+                  m.postConcat(
+                      ColorMatrix(
+                          floatArrayOf(
+                              k * b, 0f, 0f, 0f, shift,
+                              0f, k * b, 0f, 0f, shift,
+                              0f, 0f, k * b, 0f, shift,
+                              0f, 0f, 0f, 1f, 0f
+                          )
+                      )
+                  )
+                  paint.colorFilter = ColorMatrixColorFilter(m)
+                  canvas.save()
+                  canvas.clipRect(box)
+                  canvas.drawBitmap(src, null, place(photo, box), paint)
+                  canvas.restore()
+              }
+          }
+
+          /** Một dòng chữ trên hình nền khóa. x, y là tâm (tỉ lệ 0..1), size là tỉ lệ theo bề ngang. */
+          class Item(
+              val key: String, val label: String, var on: Boolean, var x: Float, var y: Float,
+              var size: Float, var color: Int, val bold: Boolean
+          )
+
+          object LockLayout {
+              fun defaults(): List<Item> = listOf(
+                  Item("date", "Thứ và ngày dương", true, 0.5f, 0.545f, 0.043f, Color.WHITE, false),
+                  Item("day", "Số ngày âm", true, 0.5f, 0.62f, 0.2f, Color.WHITE, true),
+                  Item("month", "Tháng và năm âm", true, 0.5f, 0.695f, 0.048f, Color.WHITE, true),
+                  Item("event", "Ngày lễ hoặc ngày can chi", true, 0.5f, 0.735f, 0.042f, 0xFFFFD54F.toInt(), true),
+                  Item("hours", "Giờ hoàng đạo", true, 0.5f, 0.773f, 0.032f, Color.WHITE, false)
+              )
+
+              fun load(ctx: Context): List<Item> {
+                  val p = appPrefs(ctx)
+                  return defaults().onEach {
+                      val k = "lock.el.${it.key}"
+                      it.on = p.getBoolean("$k.on", it.on)
+                      it.x = p.getFloat("$k.x", it.x)
+                      it.y = p.getFloat("$k.y", it.y)
+                      it.size = p.getFloat("$k.size", it.size)
+                      it.color = p.getInt("$k.color", it.color)
+                  }
+              }
+
+              fun save(ctx: Context, items: List<Item>) {
+                  val e = appPrefs(ctx).edit()
+                  for (it in items) {
+                      val k = "lock.el.${it.key}"
+                      e.putBoolean("$k.on", it.on).putFloat("$k.x", it.x).putFloat("$k.y", it.y)
+                          .putFloat("$k.size", it.size).putInt("$k.color", it.color)
+                  }
+                  e.apply()
+              }
+
+              fun group(ctx: Context): Boolean = appPrefs(ctx).getBoolean("lock.group", true)
+              fun boxAlpha(ctx: Context): Int = appPrefs(ctx).getInt("lock.box", 55)
+              fun dim(ctx: Context): Int = appPrefs(ctx).getInt("lock.dim", 20)
+
+              private fun textOf(key: String): String {
+                  val c = Calendar.getInstance()
+                  val d = c.get(Calendar.DAY_OF_MONTH)
+                  val m = c.get(Calendar.MONTH) + 1
+                  val y = c.get(Calendar.YEAR)
+                  val l = LunarCalendar.toLunar(d, m, y)
+                  return when (key) {
+                      "date" -> LunarCalendar.dowName(d, m, y) + " · " + d + "/" + m + "/" + y
+                      "day" -> l.day.toString()
+                      "month" -> "Tháng " + l.month + (if (l.leap) " nhuận" else "") + " năm " + LunarCalendar.yearName(l.year)
+                      "event" -> LunarCalendar.eventOf(d, m, l).ifEmpty { "Ngày " + LunarCalendar.dayName(d, m, y) }
+                      else -> "Giờ tốt: " + LunarCalendar.goodHours(d, m, y).split("·")
+                          .joinToString(" · ") { it.trim().substringBefore(' ') }
+                  }
+              }
+
+              /** Vẽ chữ và nền chữ; trả về khung của từng dòng đang bật để bắt chạm. */
+              fun draw(canvas: Canvas, w: Float, h: Float, items: List<Item>, group: Boolean, boxAlpha: Int): Map<String, RectF> {
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                  p.textAlign = Paint.Align.CENTER
+                  val bounds = LinkedHashMap<String, RectF>()
+                  val texts = HashMap<String, String>()
+                  val sizes = HashMap<String, Float>()
+                  for (it in items.filter { i -> i.on }) {
+                      val text = textOf(it.key)
+                      p.typeface = if (it.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                      var size = it.size * w
+                      p.textSize = size
+                      val tw = p.measureText(text)
+                      if (tw > w * 0.94f) size *= w * 0.94f / tw
+                      p.textSize = size
+                      val half = p.measureText(text) / 2f
+                      texts[it.key] = text
+                      sizes[it.key] = size
+                      bounds[it.key] = RectF(it.x * w - half, it.y * h - size * 0.6f, it.x * w + half, it.y * h + size * 0.6f)
+                  }
+                  val back = Paint(Paint.ANTI_ALIAS_FLAG)
+                  back.color = (boxAlpha * 255 / 100) shl 24
+                  val pad = w * 0.025f
+                  if (group && bounds.isNotEmpty()) {
+                      val all = RectF()
+                      bounds.values.forEach { all.union(it) }
+                      all.inset(-pad * 1.6f, -pad)
+                      canvas.drawRoundRect(all, w * 0.05f, w * 0.05f, back)
+                  } else {
+                      for (r in bounds.values) {
+                          val b = RectF(r)
+                          b.inset(-pad, -pad * 0.3f)
+                          canvas.drawRoundRect(b, w * 0.03f, w * 0.03f, back)
+                      }
+                  }
+                  p.setShadowLayer(w * 0.008f, 0f, w * 0.003f, 0xCC000000.toInt())
+                  for (it in items) {
+                      val text = texts[it.key] ?: continue
+                      p.typeface = if (it.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                      p.textSize = sizes.getValue(it.key)
+                      p.color = it.color
+                      canvas.drawText(text, it.x * w, it.y * h - (p.ascent() + p.descent()) / 2f, p)
+                  }
+                  return bounds
+              }
+          }
+          AMLICH_EOF
+          cat > "app/src/main/java/vn/amlich/app/EditorActivity.kt" <<'AMLICH_EOF'
+          package vn.amlich.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.DashPathEffect
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.ScaleGestureDetector
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.CheckBox
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.TextView
+          import android.widget.Toast
+          import java.util.Calendar
+
+          /** Chỉnh ảnh nền (cả ba nơi) và chữ trên hình khóa, xem trước và kéo thả trực tiếp. */
+          class EditorActivity : Activity() {
+              private lateinit var colors: Ui.Palette
+              private lateinit var target: String
+              private lateinit var preview: Preview
+              private var photo: Bitmap? = null
+              private var photoId = ""
+              private var adj = Adj()
+              private var items: List<Item> = emptyList()
+              private var group = true
+              private var boxAlpha = 55
+              private var dim = 20
+              private var selected = "day"
+              private lateinit var controls: LinearLayout
+              private val lock get() = target == "lock"
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  colors = Ui.apply(this)
+                  super.onCreate(savedInstanceState)
+                  target = intent.getStringExtra("target") ?: "lock"
+
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(colors.bg)
+                  root.fitsSystemWindows = true
+
+                  val dm = resources.displayMetrics
+                  val ratio = if (target == "widget") 1.33f else dm.widthPixels.toFloat() / dm.heightPixels
+                  var ph = (dm.heightPixels * 0.52f).toInt()
+                  var pw = (ph * ratio).toInt()
+                  if (pw > dm.widthPixels - dp(32)) {
+                      pw = dm.widthPixels - dp(32)
+                      ph = (pw / ratio).toInt()
+                  }
+                  preview = Preview(this)
+                  val lp = LinearLayout.LayoutParams(pw, ph)
+                  lp.gravity = Gravity.CENTER_HORIZONTAL
+                  lp.topMargin = dp(8)
+                  root.addView(preview, lp)
+
+                  val hint = text(13f, colors.sub)
+                  hint.text = if (lock) "Kéo chữ để dời chữ, kéo ảnh để dời ảnh, hai ngón để phóng to"
+                  else "Kéo để dời ảnh, hai ngón để phóng to"
+                  hint.gravity = Gravity.CENTER
+                  hint.setPadding(dp(12), dp(6), dp(12), dp(6))
+                  root.addView(hint)
+
+                  controls = LinearLayout(this)
+                  controls.orientation = LinearLayout.VERTICAL
+                  controls.setPadding(dp(16), 0, dp(16), dp(24))
+                  val scroll = ScrollView(this)
+                  scroll.addView(controls)
+                  root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                  setContentView(root)
+                  reload()
+              }
+
+              private fun reload() {
+                  val c = Calendar.getInstance()
+                  val found = Photos.forTarget(this, target, c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1)
+                  photo = found?.first
+                  photoId = found?.second ?: ""
+                  adj = Adj.load(this, target, photoId)
+                  items = LockLayout.load(this)
+                  group = LockLayout.group(this)
+                  boxAlpha = LockLayout.boxAlpha(this)
+                  dim = if (lock) LockLayout.dim(this) else Photos.appDim(this)
+                  buildControls()
+                  preview.invalidate()
+              }
+
+              private fun persist() {
+                  adj.save(this, target, photoId)
+                  val e = appPrefs(this).edit()
+                  if (lock) {
+                      LockLayout.save(this, items)
+                      e.putBoolean("lock.group", group).putInt("lock.box", boxAlpha).putInt("lock.dim", dim)
+                  } else if (target == "app") {
+                      e.putInt("photoDim", dim)
+                  }
+                  e.remove("wallDay").apply()
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  persist()
+                  WidgetUpdater.updateAll(this)
+              }
+
+              private fun buildControls() {
+                  controls.removeAllViews()
+                  button("Đổi ảnh") {
+                      persist()
+                      PhotoGallery.choose(this, target) { reload() }
+                  }
+                  if (lock) {
+                      button("Đặt làm hình khóa (đổi mỗi ngày)") {
+                          persist()
+                          LockScreen.save(this, LockScreen.notifyOn(this), true)
+                          WidgetUpdater.updateAll(this)
+                          Toast.makeText(this, "Đã đặt hình nền khóa", Toast.LENGTH_SHORT).show()
+                      }
+                      check("Tự đặt hình khóa mỗi ngày", LockScreen.wallpaperOn(this)) {
+                          persist()
+                          LockScreen.save(this, LockScreen.notifyOn(this), it)
+                      }
+                      check("Thông báo ghim ngày âm", LockScreen.notifyOn(this)) { on ->
+                          LockScreen.save(this, on, LockScreen.wallpaperOn(this))
+                          if (on && Build.VERSION.SDK_INT >= 33 &&
+                              checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                          ) {
+                              requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8)
+                          }
+                          WidgetUpdater.updateAll(this)
+                      }
+
+                      head("Chữ (bật, tắt; chạm tên để chỉnh)")
+                      for (item in items) {
+                          val row = LinearLayout(this)
+                          row.gravity = Gravity.CENTER_VERTICAL
+                          val cb = CheckBox(this)
+                          cb.isChecked = item.on
+                          cb.contentDescription = "Hiện " + item.label
+                          cb.setOnCheckedChangeListener { _, on ->
+                              item.on = on
+                              preview.invalidate()
+                          }
+                          val name = text(15f, if (item.key == selected) colors.accent else colors.text)
+                          name.text = item.label
+                          name.setPadding(dp(4), dp(10), 0, dp(10))
+                          name.setOnClickListener {
+                              selected = item.key
+                              buildControls()
+                              preview.invalidate()
+                          }
+                          row.addView(cb)
+                          row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                          controls.addView(row)
+                      }
+                      val sel = items.first { it.key == selected }
+                      head("Đang chỉnh: " + sel.label)
+                      seek("Cỡ chữ", 20, 300, (sel.size * 1000).toInt()) { sel.size = it / 1000f }
+                      val swatches = LinearLayout(this)
+                      val palette = intArrayOf(
+                          0xFFFFFFFF.toInt(), 0xFFFFD54F.toInt(), 0xFFFF8A80.toInt(), 0xFF80D8FF.toInt(),
+                          0xFFB9F6CA.toInt(), 0xFFE53935.toInt(), 0xFF212121.toInt()
+                      )
+                      for (color in palette) {
+                          val v = View(this)
+                          val g = Ui.rounded(color, dp(18).toFloat())
+                          g.setStroke(dp(2), 0xFF9E9E9E.toInt())
+                          v.background = g
+                          v.contentDescription = String.format("Màu #%06X", color and 0xFFFFFF)
+                          v.setOnClickListener {
+                              sel.color = color
+                              preview.invalidate()
+                          }
+                          val vp = LinearLayout.LayoutParams(dp(36), dp(36))
+                          vp.setMargins(dp(3), dp(6), dp(3), dp(6))
+                          swatches.addView(v, vp)
+                      }
+                      controls.addView(swatches)
+                      check("Gộp chữ thành một khung, kéo cả cụm", group) {
+                          group = it
+                          preview.invalidate()
+                      }
+                      seek("Độ đậm nền chữ", 0, 90, boxAlpha) { boxAlpha = it }
+                      button("Đặt lại chữ") {
+                          items = LockLayout.defaults()
+                          persist()
+                          buildControls()
+                          preview.invalidate()
+                      }
+                  }
+
+                  head("Tinh chỉnh ảnh")
+                  seek("Phóng to", 100, 300, (adj.zoom * 100).toInt()) { adj.zoom = it / 100f }
+                  seek("Độ sáng", 40, 140, adj.bright) { adj.bright = it }
+                  seek("Tương phản", 60, 150, adj.contrast) { adj.contrast = it }
+                  seek("Độ đậm màu", 0, 180, adj.sat) { adj.sat = it }
+                  seek("Làm mờ", 0, 8, adj.blur) { adj.blur = it }
+                  if (target != "widget") seek("Phủ tối", 0, 75, dim) { dim = it }
+                  button("Đặt lại ảnh") {
+                      adj = Adj()
+                      persist()
+                      buildControls()
+                      preview.invalidate()
+                  }
+              }
+
+              private fun text(size: Float, color: Int): TextView {
+                  val tv = TextView(this)
+                  tv.textSize = size
+                  tv.setTextColor(color)
+                  return tv
+              }
+
+              private fun head(t: String) {
+                  val tv = text(16f, colors.text)
+                  tv.text = t
+                  tv.setTypeface(null, android.graphics.Typeface.BOLD)
+                  tv.setPadding(0, dp(16), 0, dp(4))
+                  controls.addView(tv)
+              }
+
+              private fun button(label: String, onClick: () -> Unit) {
+                  val b = Button(this)
+                  b.text = label
+                  b.setOnClickListener { onClick() }
+                  controls.addView(b)
+              }
+
+              private fun check(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+                  val cb = CheckBox(this)
+                  cb.text = label
+                  cb.isChecked = value
+                  cb.setOnCheckedChangeListener { _, b -> onChange(b) }
+                  controls.addView(cb)
+              }
+
+              private fun seek(label: String, min: Int, max: Int, value: Int, onChange: (Int) -> Unit) {
+                  val tv = text(14f, colors.text)
+                  tv.text = label
+                  tv.setPadding(0, dp(8), 0, 0)
+                  val sb = SeekBar(this)
+                  sb.max = max - min
+                  sb.progress = (value - min).coerceIn(0, max - min)
+                  sb.contentDescription = label
+                  sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                          if (fromUser) {
+                              onChange(progress + min)
+                              preview.invalidate()
+                          }
+                      }
+
+                      override fun onStartTrackingTouch(bar: SeekBar?) {}
+                      override fun onStopTrackingTouch(bar: SeekBar?) {}
+                  })
+                  controls.addView(tv)
+                  controls.addView(sb)
+              }
+
+              private inner class Preview(context: Context) : View(context) {
+                  private var bounds: Map<String, RectF> = emptyMap()
+                  private var dragging: String? = null
+                  private var lastX = 0f
+                  private var lastY = 0f
+                  private var multi = false
+                  private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                      override fun onScale(detector: ScaleGestureDetector): Boolean {
+                          adj.zoom = (adj.zoom * detector.scaleFactor).coerceIn(1f, 3f)
+                          invalidate()
+                          return true
+                      }
+                  })
+
+                  private fun frame() = RectF(0f, 0f, width.toFloat(), height.toFloat())
+
+                  override fun onDraw(canvas: Canvas) {
+                      super.onDraw(canvas)
+                      canvas.drawColor(0xFF1E1E1E.toInt())
+                      photo?.let { adj.draw(canvas, it, frame()) }
+                      if (target != "widget") canvas.drawColor((dim * 255 / 100) shl 24)
+                      if (!lock) return
+                      val clock = Paint(Paint.ANTI_ALIAS_FLAG)
+                      clock.color = 0x99FFFFFF.toInt()
+                      clock.textAlign = Paint.Align.CENTER
+                      clock.textSize = width * 0.22f
+                      val now = Calendar.getInstance()
+                      canvas.drawText(
+                          String.format("%02d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE)),
+                          width / 2f, height * 0.2f, clock
+                      )
+                      bounds = LockLayout.draw(canvas, width.toFloat(), height.toFloat(), items, group, boxAlpha)
+                      val mark = Paint(Paint.ANTI_ALIAS_FLAG)
+                      mark.style = Paint.Style.STROKE
+                      mark.color = 0xFFFFFFFF.toInt()
+                      mark.strokeWidth = dp(1).toFloat()
+                      mark.pathEffect = DashPathEffect(floatArrayOf(dp(4).toFloat(), dp(3).toFloat()), 0f)
+                      bounds[selected]?.let { canvas.drawRect(it, mark) }
+                  }
+
+                  private fun hit(x: Float, y: Float): String? {
+                      val extra = dp(8).toFloat()
+                      return bounds.entries.lastOrNull {
+                          val r = RectF(it.value)
+                          r.inset(-extra, -extra)
+                          r.contains(x, y)
+                      }?.key
+                  }
+
+                  private fun move(dx: Float, dy: Float) {
+                      val key = dragging
+                      if (key == null) {
+                          photo?.let { adj.pan(it, frame(), dx, dy) }
+                          return
+                      }
+                      val moving = if (group) items.filter { it.on } else items.filter { it.key == key }
+                      if (moving.isEmpty()) return
+                      val mx = (dx / width).coerceIn(-moving.minOf { it.x }, 1f - moving.maxOf { it.x })
+                      val my = (dy / height).coerceIn(-moving.minOf { it.y }, 1f - moving.maxOf { it.y })
+                      moving.forEach {
+                          it.x += mx
+                          it.y += my
+                      }
+                  }
+
+                  override fun onTouchEvent(event: MotionEvent): Boolean {
+                      parent.requestDisallowInterceptTouchEvent(true)
+                      pinch.onTouchEvent(event)
+                      when (event.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              multi = false
+                              dragging = if (lock) hit(event.x, event.y) else null
+                              lastX = event.x
+                              lastY = event.y
+                          }
+                          MotionEvent.ACTION_POINTER_DOWN -> multi = true
+                          MotionEvent.ACTION_MOVE -> if (!multi && event.pointerCount == 1) {
+                              move(event.x - lastX, event.y - lastY)
+                              lastX = event.x
+                              lastY = event.y
+                              invalidate()
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              val key = dragging
+                              persist()
+                              if (key != null && key != selected) {
+                                  selected = key
+                                  buildControls()
+                              } else if (multi) {
+                                  buildControls()
+                              }
+                              invalidate()
+                              performClick()
+                          }
+                      }
+                      return true
+                  }
+
+                  override fun performClick(): Boolean {
+                      return super.performClick()
+                  }
+              }
+          }
+          AMLICH_EOF
+          cat > "app/src/main/java/vn/amlich/app/HomeSettings.kt" <<'AMLICH_EOF'
+          package vn.amlich.app
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.appwidget.AppWidgetManager
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.BitmapFactory
+          import android.graphics.Typeface
+          import android.net.Uri
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.RadioButton
+          import android.widget.RadioGroup
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          /** Màn hình cài đặt chính: mọi tùy chọn gom thành bốn nhóm. */
+          class SettingsHomeActivity : Activity() {
+              private lateinit var colors: Ui.Palette
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  colors = Ui.apply(this)
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setPadding(dp(16), dp(16), dp(16), dp(24))
+                  val scroll = ScrollView(this)
+                  scroll.setBackgroundColor(colors.bg)
+                  scroll.fitsSystemWindows = true
+                  scroll.addView(root)
+                  root.addView(text("Cài đặt", 22f, colors.text, true))
+
+                  val look = card(root, "Giao diện", "Sáng, tối và ảnh nền trong app")
+                  radios(look, arrayOf("Theo máy", "Sáng", "Tối"), Ui.mode(this), true) {
+                      Ui.setMode(this, it)
+                      recreate()
+                  }
+                  look.addView(text("Ảnh nền màn hình chính", 14f, colors.sub, false))
+                  radios(look, arrayOf("Không dùng ảnh", "Ảnh ở thẻ ngày", "Ảnh toàn màn hình"), Photos.appMode(this), false) {
+                      appPrefs(this).edit().putInt("photoMode", it).apply()
+                  }
+                  button(look, "Chỉnh ảnh nền app") { edit("app") }
+
+                  val widget = card(root, "Widget", "Widget ngày và widget tháng")
+                  button(widget, "Tùy chỉnh chữ, màu, độ trong") { startActivity(Intent(this, SettingsActivity::class.java)) }
+                  button(widget, "Chỉnh ảnh nền widget") { edit("widget") }
+                  button(widget, "Thêm widget ngày") { pin(DayWidgetProvider::class.java) }
+                  button(widget, "Thêm widget tháng") { pin(MonthWidgetProvider::class.java) }
+
+                  val lockCard = card(root, "Màn hình khóa", "Hình nền, chữ, thông báo")
+                  button(lockCard, "Mở trình chỉnh màn hình khóa") { edit("lock") }
+
+                  val photos = card(root, "Ảnh theo tháng", "36 ảnh của 12 địa điểm")
+                  button(photos, "Xem và chọn ảnh") { PhotoGallery.browse(this) }
+                  button(photos, "Nguồn ảnh") {
+                      AlertDialog.Builder(this)
+                          .setTitle("Nguồn ảnh")
+                          .setMessage(assets.open("nguon_anh.txt").bufferedReader().use { it.readText() })
+                          .setPositiveButton("Đóng", null)
+                          .show()
+                  }
+                  setContentView(scroll)
+              }
+
+              private fun edit(target: String) {
+                  startActivity(Intent(this, EditorActivity::class.java).putExtra("target", target))
+              }
+
+              private fun pin(cls: Class<*>) {
+                  val mgr = AppWidgetManager.getInstance(this)
+                  if (mgr.isRequestPinAppWidgetSupported) {
+                      mgr.requestPinAppWidget(ComponentName(this, cls), null, null)
+                  } else {
+                      Toast.makeText(this, "Nhấn giữ màn hình chính → Widget → Lịch Âm để thêm", Toast.LENGTH_LONG).show()
+                  }
+              }
+
+              private fun text(t: String, size: Float, color: Int, bold: Boolean): TextView {
+                  val tv = TextView(this)
+                  tv.text = t
+                  tv.textSize = size
+                  tv.setTextColor(color)
+                  if (bold) tv.setTypeface(null, Typeface.BOLD)
+                  return tv
+              }
+
+              private fun card(parent: LinearLayout, title: String, sub: String): LinearLayout {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.background = Ui.rounded(colors.card, dp(14).toFloat())
+                  box.setPadding(dp(14), dp(12), dp(14), dp(12))
+                  box.addView(text(title, 17f, colors.text, true))
+                  box.addView(text(sub, 13f, colors.sub, false))
+                  val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  lp.topMargin = dp(12)
+                  parent.addView(box, lp)
+                  return box
+              }
+
+              private fun button(parent: LinearLayout, label: String, onClick: () -> Unit) {
+                  val b = Button(this)
+                  b.text = label
+                  b.setOnClickListener { onClick() }
+                  parent.addView(b)
+              }
+
+              private fun radios(parent: LinearLayout, labels: Array<String>, current: Int, row: Boolean, onPick: (Int) -> Unit) {
+                  val group = RadioGroup(this)
+                  group.orientation = if (row) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                  labels.forEachIndexed { i, label ->
+                      val rb = RadioButton(this)
+                      rb.id = View.generateViewId()
+                      rb.text = label
+                      rb.isChecked = i == current
+                      rb.setOnClickListener { onPick(i) }
+                      group.addView(rb)
+                  }
+                  parent.addView(group)
+              }
+          }
+
+          /** Lưới ảnh theo tháng. */
+          object PhotoGallery {
+              private fun grid(activity: Activity, onPick: (String) -> Unit): ScrollView {
+                  val dens = activity.resources.displayMetrics.density
+                  val box = LinearLayout(activity)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding((8 * dens).toInt(), 0, (8 * dens).toInt(), 0)
+                  for (month in 1..12) {
+                      val label = TextView(activity)
+                      label.text = "Tháng $month · " + Photos.PLACES[month - 1]
+                      label.setPadding(0, (10 * dens).toInt(), 0, (4 * dens).toInt())
+                      box.addView(label)
+                      val row = LinearLayout(activity)
+                      for (n in 1..3) {
+                          val name = "bg_%02d_%d".format(java.util.Locale.US, month, n)
+                          val res = activity.resources.getIdentifier(name, "drawable", activity.packageName)
+                          if (res == 0) continue
+                          val opts = BitmapFactory.Options()
+                          opts.inScaled = false
+                          opts.inSampleSize = 4
+                          val image = ImageView(activity)
+                          image.setImageBitmap(BitmapFactory.decodeResource(activity.resources, res, opts))
+                          image.scaleType = ImageView.ScaleType.CENTER_CROP
+                          image.contentDescription = Photos.PLACES[month - 1] + ", ảnh " + n
+                          image.setOnClickListener { onPick(name) }
+                          val lp = LinearLayout.LayoutParams(0, (72 * dens).toInt(), 1f)
+                          lp.setMargins((2 * dens).toInt(), 0, (2 * dens).toInt(), 0)
+                          row.addView(image, lp)
+                      }
+                      box.addView(row)
+                  }
+                  val scroll = ScrollView(activity)
+                  scroll.addView(box)
+                  return scroll
+              }
+
+              /** Chọn ảnh cho một nơi: tự đổi theo tháng, ảnh trong máy, hoặc một ảnh cố định. */
+              fun choose(activity: Activity, target: String, done: () -> Unit) {
+                  var dialog: AlertDialog? = null
+                  val view = grid(activity) {
+                      Photos.setSource(activity, target, it)
+                      dialog?.dismiss()
+                      done()
+                  }
+                  val d = AlertDialog.Builder(activity)
+                      .setTitle("Chọn ảnh")
+                      .setView(view)
+                      .setPositiveButton("Tự đổi theo tháng") { _, _ ->
+                          Photos.setSource(activity, target, "")
+                          done()
+                      }
+                      .setNeutralButton("Ảnh của tôi") { _, _ ->
+                          activity.startActivity(Intent(activity, PickActivity::class.java).putExtra("target", target))
+                          activity.finish()
+                      }
+                      .setNegativeButton("Hủy", null)
+                      .create()
+                  dialog = d
+                  d.show()
+              }
+
+              fun browse(activity: Activity) {
+                  val view = grid(activity) { name ->
+                      AlertDialog.Builder(activity)
+                          .setTitle("Dùng ảnh này cho")
+                          .setItems(arrayOf("Màn hình khóa", "Màn hình chính", "Widget")) { _, i ->
+                              val target = arrayOf("lock", "app", "widget")[i]
+                              Photos.setSource(activity, target, name)
+                              activity.startActivity(Intent(activity, EditorActivity::class.java).putExtra("target", target))
+                          }
+                          .show()
+                  }
+                  AlertDialog.Builder(activity).setTitle("Ảnh theo tháng").setView(view).setPositiveButton("Đóng", null).show()
+              }
+          }
+
+          /** Lấy ảnh từ máy rồi mở trình chỉnh. */
+          class PickActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (savedInstanceState != null) return
+                  val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                  pick.addCategory(Intent.CATEGORY_OPENABLE)
+                  pick.type = "image/*"
+                  startActivityForResult(pick, 7)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  val target = intent.getStringExtra("target") ?: "lock"
+                  val uri: Uri? = data?.data
+                  if (resultCode == RESULT_OK && uri != null && !Photos.saveOwn(this, target, uri)) {
+                      Toast.makeText(this, "Không mở được ảnh này", Toast.LENGTH_LONG).show()
+                  }
+                  startActivity(Intent(this, EditorActivity::class.java).putExtra("target", target))
+                  finish()
               }
           }
           AMLICH_EOF
@@ -1558,7 +2208,10 @@ jobs:
 
                   val scroll = ScrollView(this)
                   scroll.setBackgroundColor(colors.bg)
-                  scroll.fitsSystemWindows = true
+                  val page = LinearLayout(this)
+                  page.orientation = LinearLayout.VERTICAL
+                  page.setBackgroundColor(colors.bg)
+                  page.fitsSystemWindows = true
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
                   root.setPadding(dp(16), dp(16), dp(16), dp(24))
@@ -1568,17 +2221,17 @@ jobs:
                   root.addView(note("Xem trước bên dưới đổi ngay khi bạn chỉnh. Có thể kéo viền widget ở màn hình chính để thu nhỏ hoặc phóng to."))
 
                   val preview = LinearLayout(this)
-                  preview.orientation = LinearLayout.VERTICAL
-                  preview.gravity = Gravity.CENTER_HORIZONTAL
+                  preview.orientation = LinearLayout.HORIZONTAL
+                  preview.gravity = Gravity.CENTER
                   preview.setBackgroundColor(0xFF90A4AE.toInt())
                   preview.setPadding(dp(12), dp(12), dp(12), dp(12))
                   dayBox = FrameLayout(this)
                   monthBox = FrameLayout(this)
-                  preview.addView(dayBox, LinearLayout.LayoutParams(dp(130), dp(130)))
-                  val mlp = LinearLayout.LayoutParams(dp(280), dp(250))
-                  mlp.topMargin = dp(12)
+                  preview.addView(dayBox, LinearLayout.LayoutParams(dp(104), dp(104)))
+                  val mlp = LinearLayout.LayoutParams(dp(200), dp(192))
+                  mlp.leftMargin = dp(8)
                   preview.addView(monthBox, mlp)
-                  root.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  page.addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
                   root.addView(heading("Kích thước chữ", 18f))
                   addSeek(root, "Số ngày âm (widget ngày)", 20, 90, s.numberSp, " sp") { v -> update(s.copy(numberSp = v)) }
@@ -1624,7 +2277,13 @@ jobs:
                   rlp.topMargin = dp(16)
                   root.addView(reset, rlp)
 
-                  setContentView(scroll)
+                  page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                  setContentView(page)
+                  refreshPreview()
+              }
+
+              override fun onResume() {
+                  super.onResume()
                   refreshPreview()
               }
 
@@ -1644,7 +2303,7 @@ jobs:
                   monthBox.removeAllViews()
                   val dv = WidgetUpdater.buildDay(this, 130f, 130f).apply(this, dayBox)
                   dayBox.addView(dv)
-                  val mv = WidgetUpdater.buildMonth(this, 280f, 250f).apply(this, monthBox)
+                  val mv = WidgetUpdater.buildMonth(this, 260f, 250f).apply(this, monthBox)
                   monthBox.addView(mv)
               }
 
@@ -1846,13 +2505,14 @@ jobs:
               }
 
               /** Ảnh của hôm nay: ba ảnh mỗi tháng, thứ tự xáo ngẫu nhiên theo tháng, mỗi ngày đổi một ảnh. */
-              private fun photoToday(ctx: Context, s: Settings): Bitmap? {
+              private fun photoToday(ctx: Context, s: Settings): Pair<Bitmap, Adj>? {
                   if (!s.photoBg) return null
                   val c = Calendar.getInstance()
-                  return Photos.monthly(ctx, c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1)
+                  val found = Photos.forTarget(ctx, "widget", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1) ?: return null
+                  return Pair(found.first, Adj.load(ctx, "widget", found.second))
               }
 
-              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings, photo: Bitmap?): Bitmap {
+              private fun bgBitmap(ctx: Context, wDp: Float, hDp: Float, s: Settings, photo: Pair<Bitmap, Adj>?): Bitmap {
                   val dens = ctx.resources.displayMetrics.density
                   var wp = (wDp * dens).toInt().coerceAtLeast(40)
                   var hp = (hDp * dens).toInt().coerceAtLeast(40)
@@ -1875,11 +2535,7 @@ jobs:
                       path.addRoundRect(RectF(0f, 0f, wp.toFloat(), hp.toFloat()), r, r, Path.Direction.CW)
                       c.save()
                       c.clipPath(path)
-                      val scale = maxOf(wp.toFloat() / photo.width, hp.toFloat() / photo.height)
-                      val dw = photo.width * scale
-                      val dh = photo.height * scale
-                      val dst = RectF((wp - dw) / 2f, (hp - dh) / 2f, (wp + dw) / 2f, (hp + dh) / 2f)
-                      c.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                      photo.second.draw(c, photo.first, RectF(0f, 0f, wp.toFloat(), hp.toFloat()))
                       // Phía trên để sáng cho rõ ảnh, tối dần ở vùng có chữ.
                       val shade = Paint()
                       val light = (s.photoDim * 0.25f * 255 / 100).toInt() shl 24
@@ -2008,11 +2664,7 @@ jobs:
                       canvas.save()
                       canvas.clipPath(path)
                       canvas.clipRect(0f, 0f, w, top)
-                      val scale = maxOf(w / photo.width, top / photo.height)
-                      val dw = photo.width * scale
-                      val dh = photo.height * scale
-                      val dst = RectF((w - dw) / 2f, (top - dh) / 2f, (w + dw) / 2f, (top + dh) / 2f)
-                      canvas.drawBitmap(photo, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+                      photo.second.draw(canvas, photo.first, RectF(0f, 0f, w, top))
                       val shade = Paint()
                       shade.shader = LinearGradient(0f, top * 0.55f, 0f, top, 0, 0xB0000000.toInt(), Shader.TileMode.CLAMP)
                       canvas.drawRect(0f, top * 0.55f, w, top, shade)
